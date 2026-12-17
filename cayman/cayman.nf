@@ -28,13 +28,10 @@ params.publish_mode = "copy"
 params.pipeline_outdir = "cayman"
 
 // ---- shared preprocessing -----------------------------------------------------------------------
-// IMPORTANT: this pipeline's original fastp recipe trimmed the 5' end of BOTH reads and enabled PE
-// adapter detection (the lab shotgun SOP asks for the latter). The metagenomics recipe in
-// modules/preprocess.nf trims read 1 only. Those are different reads, so with the defaults below cayman
-// will REFUSE to reuse reads made by kraken.nf or gene_quant.nf, and say why.
-// To share one set of reads across all pipelines, choose one recipe and give every pipeline the same
-// values -- e.g. preprocess once with these, then pass the same two flags to the others:
-//   nextflow run preprocess/preprocess.nf --data_dir=... --trim_front2=5 --detect_adapter_for_pe=true
+// This pipeline's recipe -- 5' trimming on both reads, PE adapter detection -- is now the recipe for
+// every pipeline in this repo, so all four share one set of preprocessed reads (owner's decision,
+// 2026-12-17). If you change any of these values here, change them in the other pipelines too, or
+// those pipelines will refuse to reuse reads made by this one, and say which parameter differs.
 params.trim_front = 5
 params.trim_front2 = 5
 params.detect_adapter_for_pe = true

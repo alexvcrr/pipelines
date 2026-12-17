@@ -35,11 +35,19 @@ params.trim_front = 5
 params.min_length = 50
 params.quality_threshold = 20
 params.read_length = 150
-// The lab metagenomics recipe trims read 1 only and leaves adapter detection at the SE default.
-// cayman.nf uses trim_front2=5 and detect_adapter_for_pe=true, so reads made for one will not be
-// reused by the other without --allow_preprocessing_mismatch. That refusal is the feature.
-params.trim_front2 = 0
-params.detect_adapter_for_pe = false
+// One recipe for every pipeline in this repo, so they can share preprocessed reads (owner's decision,
+// 2026-12-17). Both are a change from the upstream shotgun pipelines, which trimmed read 1 only and left
+// adapter detection at the single-end default:
+//   trim_front2           5' trimming applied to read 2 as well as read 1. Asymmetric trimming had no
+//                         stated rationale upstream, and the lab's metatranscriptomics pipelines already
+//                         trim both reads.
+//   detect_adapter_for_pe adapter auto-detection for paired-end data, which the lab shotgun SOP asks for
+//                         and no upstream pipeline enabled. It costs some runtime and finds a few more
+//                         adapters.
+// Consequence: reads produced here are NOT the same as reads from the upstream pipeline, so results are
+// not comparable with earlier runs of it. That is the point of changing it, but it is not free.
+params.trim_front2 = 5
+params.detect_adapter_for_pe = true
 params.force_preprocess = false
 
 // ---- Kraken2 / Bracken --------------------------------------------------------------------------

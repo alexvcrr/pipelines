@@ -23,6 +23,11 @@ Modifications made:
     already-preprocessed reads and reuse them only when that record matches what they would themselves
     have done; the rule is in bin/check_preprocessing.py. The fastp call additionally honours
     --trim_front2 and --detect_adapter_for_pe, which the original did not expose.
+  - BEHAVIOUR CHANGE: all pipelines here trim the 5' end of both reads (trim_front2=5) and enable
+    paired-end adapter detection (detect_adapter_for_pe=true). The upstream shotgun pipelines trimmed
+    read 1 only and left adapter detection at the single-end default, so reads and results from this
+    repository are NOT comparable with those from the original. Pass --trim_front2=0
+    --detect_adapter_for_pe=false to restore the upstream recipe.
   - Process resource declarations are carried over from the original unchanged.
   - nextflow.config declares `params.conda_env = null`. It already tested that attribute, which errors
     when nothing declares it; upstream relies on its launcher always passing --conda_env, so the
