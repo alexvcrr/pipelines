@@ -49,14 +49,20 @@ workflow GET_READS {
     } else {
         log.info "GET_READS: no usable preprocessed reads in ${dir}; preprocessing the raw FASTQs"
 
+        // raw_data is normally a folder name under data_dir, but an absolute path is taken as-is, so a
+        // pipeline can point at reads outside data_dir (metaphlan.nf's --fastq_dir does exactly that).
+        def raw_dir = params.raw_data.toString().startsWith('/')
+            ? params.raw_data.toString()
+            : "${params.data_dir}/${params.raw_data}"
+
         raw = params.single_end
-            ? Channel.fromPath("${params.data_dir}/${params.raw_data}/*.fastq.gz", checkIfExists: true)
+            ? Channel.fromPath("${raw_dir}/*.fastq.gz", checkIfExists: true)
                   .map { f -> tuple(f.baseName.split("\\.fastq")[0], [f]) }
             : Channel.fromFilePairs([
-                  "${params.data_dir}/${params.raw_data}/*_R{1,2}_001.fastq.gz",
-                  "${params.data_dir}/${params.raw_data}/*_{1,2}.fastq.gz",
-                  "${params.data_dir}/${params.raw_data}/*_R{1,2}.fastq.gz"
-              ]).ifEmpty { error "Cannot find any read files in ${params.data_dir}/${params.raw_data}!" }
+                  "${raw_dir}/*_R{1,2}_001.fastq.gz",
+                  "${raw_dir}/*_{1,2}.fastq.gz",
+                  "${raw_dir}/*_R{1,2}.fastq.gz"
+              ]).ifEmpty { error "Cannot find any read files in ${raw_dir}!" }
 
         pp = preprocess(raw)
         // A single output file arrives as a plain Path, not a list; wrap it so `reads` is always a list.

@@ -2,7 +2,7 @@
 
 Nextflow pipelines for shotgun metagenomics, set up to run on SLURM with conda.
 
-Four pipelines that share one preprocessing step. **Each has its own README** with its environment,
+Four analysis pipelines over one shared preprocessing step. **Each has its own README** with its environment,
 database and run instructions; this page covers what they have in common.
 
 | Pipeline | What it does | Env |
@@ -11,7 +11,7 @@ database and run instructions; this page covers what they have in common.
 | `kraken/kraken.nf` | Kraken2 → Bracken → merged abundance tables → MultiQC | `metagenomics` |
 | `gene_quant/gene_quant.nf` | MEGAHIT → ORFs → clustering → mapping/counting → eggNOG annotation | `metagenomics` |
 | `cayman/cayman.nf` | Cayman CAZyme profiling against the GMGC10 human-gut catalogue | `cayman` |
-| `metaphlan/metaphlan.nf` | MetaPhlAn taxonomic profiling | `metaphlan` |
+| `metaphlan/metaphlan.nf` | MetaPhlAn 4 taxonomic profiling | `metaphlan` |
 
 `kraken.nf` and `gene_quant.nf` were one pipeline (`metagenomics/slurm/main.nf` in
 [Gibbons-Lab/pipelines](https://github.com/Gibbons-Lab/pipelines)); see NOTICE. They were split because

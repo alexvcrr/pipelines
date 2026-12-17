@@ -11,9 +11,10 @@ Carried over unchanged from `metagenomics/slurm/metaphlan.nf` in
 non-SLURM variant at `metagenomics/metaphlan/` with the same five processes; this is the one with per-process
 resource declarations, which is what this repository is set up for.
 
-Unlike the other pipelines here it has **not** been converted to the shared preprocessing module, so it
-still trims its own reads and does not read or write the manifest. Converting it is straightforward and
-has not been done.
+It uses the shared preprocessing module like the other pipelines, so it reuses preprocessed reads when
+they are there and records a manifest when it makes them. `--fastq_dir`, this pipeline's own spelling of
+where the raw reads live, still works: it is passed through as the module's `raw_data`, and an absolute
+path is used as given.
 
 ## Environment
 
@@ -42,3 +43,13 @@ comparable.
 ## Options
 
     nextflow run metaphlan/metaphlan.nf --help
+
+## Reusing preprocessed reads
+
+This pipeline looks for `<data_dir>/preprocessed/preprocess_manifest.json`. If it is there and records the
+same preprocessing this pipeline would do, the reads are reused; if it records something different, the
+run stops and names the parameter that differs. If it is not there, the pipeline preprocesses the raw
+reads itself and writes the manifest for the next pipeline.
+
+All pipelines in this repository share one recipe, so this normally just works. See the repository README
+for the recipe and how it differs from upstream.

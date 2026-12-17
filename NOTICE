@@ -3,7 +3,6 @@ This repository contains work derived from Gibbons-Lab/pipelines
 A copy of that licence is in LICENSE.
 
 Unmodified from that repository:
-  metaphlan/metaphlan.nf        (metagenomics/slurm/metaphlan.nf)
   run_nextflow_slurm.sh         (metagenomics/slurm/run_nextflow_slurm.sh)
 
 Derived, with modifications:
@@ -14,6 +13,8 @@ Derived, with modifications:
   gene_quant/gene_quant.nf      the assembly, ORF-finding, clustering, mapping/counting and eggNOG
                                 annotation processes of metagenomics/slurm/main.nf
   modules/preprocess.nf         the fastp process of metagenomics/slurm/main.nf
+  metaphlan/metaphlan.nf        (metagenomics/slurm/metaphlan.nf), with its local fastp process replaced
+                                by the shared preprocessing module
 
 Modifications made:
   - main.nf was split into two pipelines, kraken.nf and gene_quant.nf, which share preprocessing but
@@ -40,3 +41,7 @@ Not derived from that repository:
   modules/reads.nf
   preprocess/preprocess.nf
   environments/
+  - metaphlan.nf had its own fastp process; it now uses the shared preprocessing module like the others,
+    so it reuses and records preprocessed reads. Its --fastq_dir still works, as an alias for the
+    module's raw_data. This also brings it onto the shared recipe, so its trimming differs from upstream
+    in the same two ways listed above.

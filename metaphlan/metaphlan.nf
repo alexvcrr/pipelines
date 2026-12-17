@@ -2,18 +2,34 @@
 
 nextflow.enable.dsl = 2
 
+
 params.data_dir = "/proj/gibbons/data"
 params.fastq_dir="${params.data_dir}/fastq"
+// fastq_dir is this pipeline's older spelling of the shared module's raw_data, and still works: the
+// module takes an absolute raw_data as-is, so --fastq_dir keeps behaving exactly as it did.
+params.raw_data = params.fastq_dir
 
 params.mpa_db ="/proj/gibbons/refs/metaphlan4_db_202403"
 params.mpa_index="mpa_vJun23_CHOCOPhlAnSGB_202403"
 
 params.single_end = false
+params.threads = 12
+params.publish_mode = "copy"
+params.pipeline_outdir = "metaphlan"
+
+// Reads come from the shared module: this pipeline reuses <data_dir>/preprocessed if it is there and
+// matches, and preprocesses for itself if it is not. The recipe is the repository's shared one, which
+// means trim_front2 and detect_adapter_for_pe are a change from what this pipeline did upstream.
+params.preprocessed_dir = ""
+params.force_preprocess = false
+params.allow_preprocessing_mismatch = false
+params.requires_performed = ""
 params.trim_front = 5
-params.min_length = 50l
+params.trim_front2 = 5
+params.detect_adapter_for_pe = true
+params.min_length = 50
 params.quality_threshold = 20
 params.read_length = 150
-params.threads = 12
 
 def helpMessage() {
     log.info"""
@@ -61,49 +77,19 @@ if (params.help) {
     exit 0
 }
 
-process preprocess {
-    tag "$id"
-    cpus { Math.min(4, params.threads as int) }
-    memory { 8.GB * task.attempt }
-    time   { 4.h  * task.attempt }
-    publishDir "${params.data_dir}/preprocessed"
-
-    input:
-    tuple val(id), path(reads)
-
-    output:
-    tuple val(id), path("${id}_filtered_R*.fastq.gz"), path("${id}_fastp.json"), path("${id}.html")
-
-    script:
-    if (params.single_end)
-        """
-        fastp -i ${reads[0]} -o ${id}_filtered_R1.fastq.gz \
-            --json ${id}_fastp.json --html ${id}.html \
-            --trim_front1 ${params.trim_front} -l ${params.min_length} \
-            -3 -M ${params.quality_threshold} -r -w ${task.cpus}
-        """
-
-    else
-        """
-        fastp -i ${reads[0]} -I ${reads[1]} \
-            -o ${id}_filtered_R1.fastq.gz -O ${id}_filtered_R2.fastq.gz \
-            --json ${id}_fastp.json --html ${id}.html \
-            --trim_front1 ${params.trim_front} -l ${params.min_length} \
-            -3 -M ${params.quality_threshold} -r -w ${task.cpus}
-        """
-}
+include { GET_READS } from '../modules/reads'
 
 process metaphlan {
     tag "$id"
     cpus { params.threads as int }
     memory { 32.GB * task.attempt }   // starting guess: check trace/sacct and tune
     time   { 12.h  * task.attempt }
-    publishDir "${params.data_dir}/metaphlan", mode:'copy', overwrite: true
+    publishDir "${params.data_dir}/${params.pipeline_outdir}", mode: params.publish_mode, overwrite: true
 
     input:
-    // 'reads' is always a list here (see the workflow block); the filtered reads are
-    // staged into the task directory by Nextflow, so we no longer read from publishDir.
-    tuple val(id), path(reads), path(json), path(html)
+    // 'reads' is always a list (GET_READS guarantees it); Nextflow stages the filtered reads into the
+    // task directory, so this never reads from publishDir.
+    tuple val(id), path(reads)
 
     output:
     tuple val(id), path("${id}_metaphlan.txt")
@@ -128,7 +114,7 @@ process merge_metaphlan {
     cpus 1
     memory { 4.GB * task.attempt }
     time 1.h
-    publishDir "${params.data_dir}/metaphlan", mode:'copy', overwrite: true
+    publishDir "${params.data_dir}/${params.pipeline_outdir}", mode: params.publish_mode, overwrite: true
 
     input:
     // the per-sample profiles are real inputs now, instead of globbing publishDir
@@ -146,7 +132,7 @@ process reformat_output {
     cpus 1
     memory { 16.GB * task.attempt }
     time 2.h
-    publishDir "${params.data_dir}/metaphlan", mode:'copy', overwrite: true
+    publishDir "${params.data_dir}/${params.pipeline_outdir}", mode: params.publish_mode, overwrite: true
 
     input:
     path("metaphlan_abundance_table.txt")
@@ -221,38 +207,15 @@ process multiqc {
 }
 
 workflow {
-    // find files
-    if (params.single_end) {
-        Channel
-            .fromPath("${params.fastq_dir}/*.fastq.gz")
-            .map{row -> tuple(row.baseName.split("\\.fastq")[0], tuple(row))}
-            .set{raw}
-    } else {
-        Channel
-            .fromFilePairs([
-                "${params.fastq_dir}/*_R{1,2}_001.fastq.gz",
-                "${params.fastq_dir}/*_{1,2}.fastq.gz",
-                "${params.fastq_dir}/*_R{1,2}.fastq.gz"
-            ])
-            .ifEmpty { error "Cannot find any read files in ${params.fastq_dir}!" }
-            .set{raw}
-    }
-
-    // quality filtering
-    preprocess(raw)
-
-    // a single output file arrives as a plain Path rather than a list, so wrap it
-    // to guarantee that 'reads' is always a list downstream (single-end runs)
-    filtered = preprocess.out.map { id, reads, json, html ->
-        tuple(id, reads instanceof List ? reads : [reads], json, html)
-    }
+    // Reuse <data_dir>/preprocessed if it is there and was made the same way, otherwise preprocess here.
+    GET_READS("metaphlan.nf")
 
     // quantify taxa abundances
-    metaphlan(filtered)
+    metaphlan(GET_READS.out.reads)
     // merge results (all per-sample profiles passed in as files)
     merge_metaphlan(metaphlan.out.map { id, profile -> profile }.collect())
     // reformat and extract data for specific taxonomic levels
     reformat_output(merge_metaphlan.out)
-    // generate html report from the fastp JSON files
-    multiqc(preprocess.out.map { id, reads, json, html -> json }.collect(), merge_metaphlan.out)
+    // generate html report from the fastp JSON files, whoever produced them
+    multiqc(GET_READS.out.fastp_json, merge_metaphlan.out)
 }
