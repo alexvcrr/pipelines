@@ -4,8 +4,9 @@
  *
  * One half of the Gibbons Lab metagenomics workflow (see NOTICE). It was split from that single main.nf
  * because taxonomic profiling and assembly-based gene quantification are separate analyses that happen to
- * share preprocessing: they have very different resource profiles (Kraken2 holds the whole database in
- * RAM; MEGAHIT is long and disk-hungry), and you usually want to re-run one without the other.
+ * share preprocessing: they have very different resource profiles (this pipeline memory-maps a ~95 GB
+ * Kraken2 index and is I/O-bound; the assembly and annotation steps are long and memory-hungry), and you
+ * usually want to re-run one without the other.
  *
  * Reads can be reused across pipelines -- see --preprocessed_dir and environments/README.md.
  *

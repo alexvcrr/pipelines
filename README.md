@@ -15,24 +15,140 @@ Four pipelines that share one preprocessing step:
 `kraken.nf` and `gene_quant.nf` were one pipeline (`metagenomics/slurm/main.nf` in
 [Gibbons-Lab/pipelines](https://github.com/Gibbons-Lab/pipelines)); see NOTICE. They were split because
 they are independent analyses that share only preprocessing, they have very different resource profiles
-(Kraken2 holds its whole database in RAM; MEGAHIT is long and disk-bound), and you usually want to re-run
-one without the other.
+(Kraken2 memory-maps a ~95 GB index and is I/O-bound; MEGAHIT and the eggNOG annotation are long and
+memory-hungry), and you usually want to re-run one without the other.
 
-## Running one
+## Setting up
 
-```
-nextflow run kraken/kraken.nf --data_dir=/path/to/data --conda_env=/path/to/env
-```
+### 1. Environments
 
-On SLURM, launch Nextflow itself as a job:
+One conda environment per pipeline, created from the exports in `environments/`:
 
-```
-sbatch -p <queue> run_nextflow_slurm.sh -s kraken/kraken.nf -e /path/to/env -q <queue> \
-       -- --data_dir=/path/to/data --max_jobs=4
-```
+    conda env create -n metagenomics -f environments/metagenomics.yml   # kraken.nf, gene_quant.nf
+    conda env create -n cayman       -f environments/cayman.yml         # cayman.nf
+    conda env create -n metaphlan    -f environments/metaphlan.yml      # metaphlan.nf
 
-Every pipeline takes `--help`. `--data_dir` must contain a folder of raw FASTQs (`--raw_data`, default
-`fastq`).
+Pass one to a pipeline with `--conda_env`, or with `-e` if you use the SLURM launcher:
+
+    --conda_env=$(conda info --base)/envs/metagenomics
+
+`nextflow.config` applies it to every process in the run. `preprocess.nf` needs only fastp, so any of the
+three will run it — but use the *same* one every time, because the environments carry different fastp
+versions and the manifest records which one made the reads. See `environments/README.md` for why that
+matters and what aligning the versions would cost.
+
+Nextflow itself is not in these environments; it needs to be on `PATH` (or loaded as a module) before you
+launch.
+
+### 2. Databases
+
+Nothing here downloads a database for you except Cayman's, so fetch these once and point the pipelines at
+them. Sizes are what they occupy on the cluster these pipelines came from:
+
+| Pipeline | Database | Size | Parameter |
+|---|---|---|---|
+| `kraken.nf` | Kraken2 index **with Bracken files** | ~95 GB | `--kraken2_db` |
+| `gene_quant.nf` | eggNOG v5 | ~48 GB | `--eggnog_refs` |
+| `metaphlan.nf` | MetaPhlAn 4 bowtie2 index | ~24 GB | `--mpa_db`, `--mpa_index` |
+| `cayman.nf` | GMGC10 human-gut catalogue + CAZy annotation | downloaded by the pipeline | `--db_record` |
+
+**Kraken2 + Bracken.** Build one with `kraken2-build`, or take a prebuilt index from the
+[Kraken2 index collection](https://benlangmead.github.io/aws-indexes/k2) — PlusPF is what these defaults
+assume. Whichever route, the directory must contain **both** the Kraken2 hash (`hash.k2d`, `opts.k2d`,
+`taxo.k2d`) **and** the Bracken distribution files, named by read length:
+
+    database150mers.kmer_distrib      # needed when --read_length is 150
+    hash.k2d  opts.k2d  taxo.k2d
+
+`count_taxa` calls `bracken -r ${read_length}`, so the file matching your `--read_length` has to be there.
+A Kraken2 database built without `bracken-build` will classify fine and then fail at the Bracken step.
+Note that `kraken.nf` passes `--memory-mapping`, so the index is read from disk rather than loaded into
+RAM: put it on fast storage, not a slow network mount.
+
+**eggNOG.** The downloader ships with eggnog-mapper, so run it inside the `metagenomics` environment:
+
+    conda activate metagenomics
+    download_eggnog_data.py --data_dir /path/to/eggnog
+
+That gives `eggnog.db`, `eggnog_proteins.dmnd` and the taxonomy files. `eggnog.db` alone is ~39 GB, and
+`gene_quant.nf` defaults to `--eggnog_extra="--dbmem"`, which loads all of it into RAM — so the annotation
+step needs that much memory on top of its own. Pass `--eggnog_extra=""` to read from disk instead: slower,
+but it fits on a smaller node.
+
+**MetaPhlAn.** Let MetaPhlAn fetch and index its own database:
+
+    conda activate metaphlan
+    metaphlan --install --index mpa_vJun23_CHOCOPhlAnSGB_202403 --bowtie2db /path/to/mpa_db
+
+Then pass both `--mpa_db` (the directory) and `--mpa_index` (the index name). They must agree: a profile
+built against one index must never be merged with profiles built against another.
+
+**Cayman.** `cayman.nf` downloads the GMGC10 human-gut gene catalogue and its CAZy annotation from
+[Zenodo record 10473258](https://zenodo.org/records/10473258) on first run and verifies their checksums,
+so there is nothing to fetch by hand. It then builds a BWA index, which is the slow part — roughly 18 GB
+and several hours, done once and reused. The compute nodes need outbound network access for that first
+step; if they do not have it, run `CAYMAN_FETCH_DB` somewhere that does and point `--db_record` at a local
+copy.
+
+Per-substrate units additionally need a CAZy-family-to-substrate map, which is not published as a file:
+build it from the Cayman paper's Supplementary Table 1 with `cayman/scripts/build_cayman_substrate_map.py`
+and pass it as `--substrate_map`. Leave it out and the RPKM tables are still produced; only the last step
+is skipped.
+
+## Examples
+
+Reads live in `<data_dir>/<raw_data>`, default `<data_dir>/fastq`, named `*_R{1,2}.fastq.gz`,
+`*_{1,2}.fastq.gz` or `*_R{1,2}_001.fastq.gz`. Everything is written under `<data_dir>`.
+
+**Taxonomic profiling, on raw reads.** Preprocesses first, because nothing has yet:
+
+    ENV=$(conda info --base)/envs/metagenomics
+    nextflow run kraken/kraken.nf \
+        --data_dir=/path/to/study --kraken2_db=/path/to/kraken2_pluspf --conda_env=$ENV
+
+**Then gene quantification, reusing those reads.** No extra flags: it finds
+`/path/to/study/preprocessed`, checks the manifest, and skips straight to assembly:
+
+    nextflow run gene_quant/gene_quant.nf \
+        --data_dir=/path/to/study --eggnog_refs=/path/to/eggnog --conda_env=$ENV
+
+**Preprocess once up front, then run everything.** Equivalent, but the trimming happens in one place and
+one environment, which is what you want when more than one pipeline will run:
+
+    nextflow run preprocess/preprocess.nf  --data_dir=/path/to/study --conda_env=$ENV
+    nextflow run kraken/kraken.nf          --data_dir=/path/to/study --kraken2_db=/path/to/k2 --conda_env=$ENV
+    nextflow run gene_quant/gene_quant.nf  --data_dir=/path/to/study --eggnog_refs=/path/to/eg --conda_env=$ENV
+    nextflow run cayman/cayman.nf          --data_dir=/path/to/study \
+        --conda_env=$(conda info --base)/envs/cayman
+
+**On SLURM**, launch the Nextflow head job itself as a job, so it is not killed with your login session.
+`-s` is the pipeline, `-e` the environment, `-q` the queue; everything after `--` goes to the pipeline:
+
+    sbatch -p <queue> run_nextflow_slurm.sh -s kraken/kraken.nf -e $ENV -q <queue> \
+           -- --data_dir=/path/to/study --kraken2_db=/path/to/kraken2_pluspf --max_jobs=4
+
+Cayman is the memory-hungry one — about 26.5 GB per library — so give it a smaller `--max_jobs`:
+
+    CAYMAN_ENV=$(conda info --base)/envs/cayman
+    sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $CAYMAN_ENV -q <queue> \
+           -- --data_dir=/path/to/study --max_jobs=6
+
+**Single-end reads**, and a machine that cannot hold the eggNOG database in RAM:
+
+    nextflow run gene_quant/gene_quant.nf --data_dir=/path/to/study --single_end=true \
+        --eggnog_refs=/path/to/eggnog --eggnog_extra="" --conda_env=$ENV
+
+**Reproducing an earlier upstream analysis**, with the original read-1-only trimming (see the recipe note
+above). Pass the same two flags to every pipeline in that analysis:
+
+    nextflow run kraken/kraken.nf --data_dir=/path/to/study --kraken2_db=/path/to/k2 \
+        --trim_front2=0 --detect_adapter_for_pe=false --conda_env=$ENV
+
+**Re-running one step after a failure.** Nextflow resumes from its cache, so add `-resume`; preprocessed
+reads are found as before and are not redone:
+
+    nextflow run gene_quant/gene_quant.nf --data_dir=/path/to/study --eggnog_refs=/path/to/eggnog \
+        --conda_env=$ENV -resume
 
 ## Preprocessing once, and reusing it
 
@@ -103,11 +219,6 @@ run's record. `--force_preprocess` ignores preprocessed reads entirely and trims
 
 Neither host depletion nor deduplication. The manifest records that, and a pipeline that needs either
 can refuse to reuse the reads with `--requires_performed=host_depletion`.
-
-## Environments
-
-`environments/` holds a conda export per pipeline; see `environments/README.md`. Pass one with
-`--conda_env`; `nextflow.config` then applies it to every process.
 
 ## Layout
 
