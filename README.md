@@ -2,7 +2,8 @@
 
 Nextflow pipelines for shotgun metagenomics, set up to run on SLURM with conda.
 
-Four pipelines that share one preprocessing step:
+Four pipelines that share one preprocessing step. **Each has its own README** with its environment,
+database and run instructions; this page covers what they have in common.
 
 | Pipeline | What it does | Env |
 |---|---|---|
@@ -24,9 +25,12 @@ memory-hungry), and you usually want to re-run one without the other.
 
 One conda environment per pipeline, created from the exports in `environments/`:
 
-    conda env create -n metagenomics -f environments/metagenomics.yml   # kraken.nf, gene_quant.nf
-    conda env create -n cayman       -f environments/cayman.yml         # cayman.nf
-    conda env create -n metaphlan    -f environments/metaphlan.yml      # metaphlan.nf
+    conda env create -n metagenomics -f environments/metagenomics_env.yml   # kraken.nf, gene_quant.nf
+    conda env create -n cayman       -f environments/cayman_env.yml         # cayman.nf
+    conda env create -n metaphlan    -f environments/metaphlan_env.yml      # metaphlan.nf
+
+Those are the minimal specs, which solve on any platform. To reproduce a specific run instead, use the
+exact exports (`metagenomics.yml` and friends) — see `environments/README.md`.
 
 Pass one to a pipeline with `--conda_env`, or with `-e` if you use the SLURM launcher:
 
@@ -227,7 +231,9 @@ bin/check_preprocessing.py     the reuse rule, in one place
 modules/preprocess.nf          fastp + the manifest, shared by every pipeline
 modules/reads.nf               reuse-or-preprocess, shared by every pipeline
 <pipeline>/<pipeline>.nf       one pipeline each, resources declared per process
-environments/*.yml             conda exports
+<pipeline>/README.md           that pipeline's environment, database and examples
+environments/*_env.yml         minimal conda specs
+environments/*.yml             exact conda exports
 run_nextflow_slurm.sh          launches the Nextflow head job on SLURM
 nextflow.config                generic SLURM + conda settings
 ```

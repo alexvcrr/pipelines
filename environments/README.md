@@ -1,6 +1,18 @@
 # Environments
 
-One conda export per pipeline, taken from working environments on the lab cluster (Linux x86_64):
+Two flavours of spec per pipeline, because they answer different questions:
+
+| | Files | Use it to |
+|---|---|---|
+| **Minimal** | `metagenomics_env.yml`, `cayman_env.yml`, `metaphlan_env.yml` | get started; solves on any platform, at whatever versions the channels currently offer |
+| **Exact export** | `metagenomics.yml`, `cayman.yml`, `metaphlan.yml` | reproduce a specific run; every package pinned, Linux x86_64 only |
+
+The minimal specs list only the tools the pipelines actually invoke. For `metagenomics` that is fastp,
+kraken2, bracken, krakentools, megahit, prodigal, mmseqs2, salmon, diamond, eggnog-mapper and multiqc —
+note that these pipelines quantify with **salmon** and never call bwa or samtools, although the exported
+environment contains both.
+
+The exports below were taken from working environments on the lab cluster (Linux x86_64):
 
 | File | Pipeline | Key tools |
 |---|---|---|
@@ -10,7 +22,8 @@ One conda export per pipeline, taken from working environments on the lab cluste
 
 Create one and pass it to a pipeline with `--conda_env`:
 
-    conda env create -n metagenomics -f environments/metagenomics.yml
+    conda env create -n metagenomics -f environments/metagenomics_env.yml   # minimal
+    conda env create -n metagenomics -f environments/metagenomics.yml       # exact
     --conda_env=$(conda info --base)/envs/metagenomics
 
 `nextflow.config` applies that environment to every process in the pipeline.

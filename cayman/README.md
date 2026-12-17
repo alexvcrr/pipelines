@@ -1,0 +1,66 @@
+# cayman
+
+CAZyme profiling with [Cayman](https://github.com/zellerlab/cayman): reads are aligned to the GMGC10
+human-gut gene catalogue and summarised as CAZy-domain counts and RPKM.
+
+1. fastp trimming (or reused reads — see below)
+2. Catalogue and CAZy annotation fetched from Zenodo, checksums verified
+3. BWA index built once and reused
+4. Per-sample alignment and CAZy-domain counting
+5. Merged RPKM and raw tables, a per-sample QC table, and optional per-substrate units
+
+Written for the 2023 ex vivo gut study and adapted here to run standalone.
+
+## Environment
+
+    conda env create -n cayman -f ../environments/cayman_env.yml
+
+Pass it with `--conda_env=$(conda info --base)/envs/cayman`.
+
+## Database
+
+Nothing to download by hand. `CAYMAN_FETCH_DB` pulls the catalogue and its CAZy annotation from
+[Zenodo record 10473258](https://zenodo.org/records/10473258) on the first run and verifies their
+checksums. The compute nodes need outbound network access for that step; if they do not have it, fetch
+the files somewhere that does and point `--db_record` at a local copy.
+
+`CAYMAN_INDEX` then builds a BWA index — roughly 18 GB and several hours, done once and reused.
+
+**Per-substrate units** need a CAZy-family-to-substrate map, which is not published as a file. Build it
+from the Cayman paper's Supplementary Table 1:
+
+    python scripts/build_cayman_substrate_map.py --help
+
+and pass it as `--substrate_map`. Without it the RPKM and raw tables are still produced and only the last
+step is skipped.
+
+## Resources
+
+Measured on 40 ex vivo libraries: the index is ~18 GB, a library peaks around **26.5 GB** and takes
+**3.5–8 h on 12 cpus**. On a 500 GB node only about six libraries fit at once, so a full re-run of ~100
+libraries takes roughly a day. Set `--max_jobs` accordingly rather than discovering this.
+
+## Run
+
+    nextflow run cayman/cayman.nf \\
+        --data_dir=/path/to/study --conda_env=$(conda info --base)/envs/cayman
+
+On SLURM, with a smaller job limit because of the memory:
+
+    CAYMAN_ENV=$(conda info --base)/envs/cayman
+    sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $CAYMAN_ENV -q <queue> \\
+           -- --data_dir=/path/to/study --max_jobs=6
+
+## Reusing preprocessed reads
+
+This pipeline looks for `<data_dir>/preprocessed/preprocess_manifest.json`. If it is there and records the
+same preprocessing this pipeline would do, the reads are reused; if it records something different, the
+run stops and names the parameter that differs. If it is not there, the pipeline preprocesses the raw
+reads itself and writes the manifest for the next pipeline.
+
+All four pipelines in this repository share one recipe, so this normally just works. See the repository
+README for the recipe and for how it differs from the upstream shotgun pipelines.
+
+## Options
+
+    nextflow run cayman/cayman.nf --help
