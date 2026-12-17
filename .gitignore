@@ -1,0 +1,7 @@
+work/
+.nextflow/
+.nextflow.log*
+results/
+*.pyc
+__pycache__/
+nf_reports/

@@ -1,0 +1,105 @@
+// Where a pipeline's reads come from: reuse reads a previous run already preprocessed, or make them.
+//
+// Every pipeline in this repo includes this, so the decision is made the same way everywhere.
+//
+//   1. Look for <data_dir>/preprocessed/preprocess_manifest.json (or --preprocessed_dir).
+//   2. Found      -> reuse those reads, but only after CHECK_PREPROCESSING confirms they were made the
+//                    way THIS pipeline would have made them. A mismatch stops the run; it does not warn.
+//   3. Not found  -> preprocess the raw FASTQs here, and write the manifest so the next pipeline can reuse.
+//
+// Reuse is never silent and never guessed. "Already preprocessed" is a tool, a version and a set of
+// parameters, not a state: the environments in environments/ have carried three different fastp versions
+// (0.24.0, 0.24.1, 1.4.0), and trimming parameters change what reaches a classifier or an assembler.
+// The compatibility rule lives in exactly one place, bin/check_preprocessing.py, so it cannot drift.
+
+include { preprocess; preprocess_manifest } from './preprocess'
+
+workflow GET_READS {
+    take:
+    pipeline_name            // recorded in the manifest, so you can see which pipeline made the reads
+
+    main:
+    // Default location is where preprocess.nf publishes, so the pipelines find each other's output with
+    // no flags at all. --preprocessed_dir overrides it; --force_preprocess ignores whatever is there.
+    def dir = params.preprocessed_dir ?: "${params.data_dir}/preprocessed"
+    def manifest_path = file("${dir}/preprocess_manifest.json")
+    def reuse = manifest_path.exists() && !params.force_preprocess
+
+    if (manifest_path.exists() && params.force_preprocess) {
+        log.info "GET_READS: --force_preprocess given; ignoring the preprocessed reads in ${dir}"
+    }
+
+    if (reuse) {
+        log.info "GET_READS: reusing preprocessed reads from ${dir} (checking the manifest first)"
+
+        // Gates everything downstream: if the recorded preprocessing does not match what this pipeline
+        // would have done, this process fails and the run stops before any analysis starts.
+        check = CHECK_PREPROCESSING(manifest_path, pipeline_name)
+
+        reads_only = params.single_end
+            ? Channel.fromPath("${dir}/*_filtered_R1.fastq.gz", checkIfExists: true)
+                  .map { f -> tuple(f.name.replaceAll(/_filtered_R1\.fastq\.gz$/, ''), [f]) }
+            : Channel.fromFilePairs("${dir}/*_filtered_R{1,2}.fastq.gz", checkIfExists: true)
+                  .map { id, fq -> tuple(id.replaceAll(/_filtered(_R)?$/, ''), fq) }
+
+        // combine() with the single check output makes every sample wait for the check to pass.
+        out_reads = reads_only.combine(check).map { id, fq, _checked -> tuple(id, fq) }
+        out_json  = Channel.fromPath("${dir}/*_fastp.json").collect().ifEmpty([])
+        out_manifest = Channel.fromPath("${dir}/preprocess_manifest.json")
+    } else {
+        log.info "GET_READS: no usable preprocessed reads in ${dir}; preprocessing the raw FASTQs"
+
+        raw = params.single_end
+            ? Channel.fromPath("${params.data_dir}/${params.raw_data}/*.fastq.gz", checkIfExists: true)
+                  .map { f -> tuple(f.baseName.split("\\.fastq")[0], [f]) }
+            : Channel.fromFilePairs([
+                  "${params.data_dir}/${params.raw_data}/*_R{1,2}_001.fastq.gz",
+                  "${params.data_dir}/${params.raw_data}/*_{1,2}.fastq.gz",
+                  "${params.data_dir}/${params.raw_data}/*_R{1,2}.fastq.gz"
+              ]).ifEmpty { error "Cannot find any read files in ${params.data_dir}/${params.raw_data}!" }
+
+        pp = preprocess(raw)
+        // A single output file arrives as a plain Path, not a list; wrap it so `reads` is always a list.
+        out_reads = pp.map { id, fq, json, html -> tuple(id, fq instanceof List ? fq : [fq]) }
+        out_json  = pp.map { id, fq, json, html -> json }.collect()
+        out_manifest = preprocess_manifest(out_json, pipeline_name)
+    }
+
+    emit:
+    reads = out_reads
+    fastp_json = out_json
+    manifest = out_manifest
+}
+
+// Compares the manifest with what this pipeline would have done. The rule itself is in
+// bin/check_preprocessing.py -- Nextflow puts bin/ on PATH for processes, so it is called by name.
+process CHECK_PREPROCESSING {
+    cpus 1
+    memory { 2.GB * task.attempt }
+    time   { 15.m * task.attempt }
+    publishDir "${params.data_dir}/${params.pipeline_outdir}", mode: params.publish_mode
+
+    input:
+    path manifest
+    val  pipeline_name
+
+    output:
+    path "used_preprocessing.json"
+
+    script:
+    def waive = params.allow_preprocessing_mismatch ? "--allow-mismatch" : ""
+    def needs = (params.requires_performed ?: "").toString().trim()
+    def require = needs ? "--require-performed ${needs.split(',').join(' ')}" : ""
+    """
+    check_preprocessing.py --manifest ${manifest} ${waive} ${require} \
+        --json-out used_preprocessing.json \
+        --expect single_end=${params.single_end} trim_front=${params.trim_front} \
+                 min_length=${params.min_length} quality_threshold=${params.quality_threshold} \
+                 read_length=${params.read_length}
+    """
+
+    stub:
+    """
+    echo '{"decision":"stub","written_by":"${pipeline_name}"}' > used_preprocessing.json
+    """
+}

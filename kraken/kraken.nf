@@ -1,0 +1,230 @@
+#!/usr/bin/env nextflow
+/*
+ * Taxonomic profiling: preprocessing -> Kraken2 -> Bracken -> merged abundance tables -> MultiQC.
+ *
+ * One half of the Gibbons Lab metagenomics workflow (see NOTICE). It was split from that single main.nf
+ * because taxonomic profiling and assembly-based gene quantification are separate analyses that happen to
+ * share preprocessing: they have very different resource profiles (Kraken2 holds the whole database in
+ * RAM; MEGAHIT is long and disk-hungry), and you usually want to re-run one without the other.
+ *
+ * Reads can be reused across pipelines -- see --preprocessed_dir and environments/README.md.
+ *
+ *   nextflow run kraken.nf --data_dir=/path/to/data --kraken2_db=/path/to/db
+ *   nextflow run kraken.nf --data_dir=/path/to/data --preprocessed_dir=/path/to/data/preprocessed
+ *   sbatch -p <queue> run_nextflow_slurm.sh -s kraken/kraken.nf -e /path/to/metagenomics_env -q <queue> \
+ *          -- --data_dir=/path/to/data --max_jobs=4
+ */
+nextflow.enable.dsl = 2
+
+// ---- inputs -------------------------------------------------------------------------------------
+params.data_dir = "."
+params.raw_data = "fastq"
+params.single_end = false
+params.threads = 12
+params.publish_mode = "copy"
+
+// Reuse reads another run already preprocessed, instead of preprocessing again. The directory must hold
+// preprocess_manifest.json, written by modules/preprocess.nf; the run stops if the recorded preprocessing
+// does not match the parameters below (bin/check_preprocessing.py).
+params.preprocessed_dir = ""
+params.allow_preprocessing_mismatch = false
+params.requires_performed = ""        // comma-separated steps this pipeline needs, e.g. "host_depletion"
+
+// ---- preprocessing (must match, or be waived, when reusing reads) -------------------------------
+params.trim_front = 5
+params.min_length = 50
+params.quality_threshold = 20
+params.read_length = 150
+// The lab metagenomics recipe trims read 1 only and leaves adapter detection at the SE default.
+// cayman.nf uses trim_front2=5 and detect_adapter_for_pe=true, so reads made for one will not be
+// reused by the other without --allow_preprocessing_mismatch. That refusal is the feature.
+params.trim_front2 = 0
+params.detect_adapter_for_pe = false
+params.force_preprocess = false
+
+// ---- Kraken2 / Bracken --------------------------------------------------------------------------
+params.kraken2_db = "/proj/gibbons/refs/kraken2_pluspf"
+params.confidence = 0.3        // Kraken2 confidence threshold
+params.threshold = 10          // smallest abundance threshold used by Bracken
+params.ranks = "D,P,G,S"       // taxonomic levels to produce tables for
+params.pipeline_outdir = "taxonomy"
+
+params.help = false
+if (params.help) {
+    log.info """
+    Taxonomic profiling (Kraken2 + Bracken)
+
+      --data_dir [str]            Main data directory (must contain the raw read folder).
+      --raw_data [str]            Folder of raw FASTQs inside --data_dir. Default "fastq".
+      --preprocessed_dir [str]    Reuse reads from here instead of preprocessing again. Must contain
+                                  preprocess_manifest.json; checked against the preprocessing params.
+      --allow_preprocessing_mismatch
+                                  Reuse reads even if that record does not match. The mismatch is
+                                  reported and written to used_preprocessing.json.
+      --single_end [bool]         Input is single-end.
+      --threads [int]             Maximum threads for a single process.
+      --kraken2_db [str]          Kraken2 database directory.
+      --confidence [double]       Kraken2 confidence threshold. Default 0.3.
+      --threshold [int]           Bracken read threshold. Default 10.
+      --ranks [str]               Levels to summarise. Default "D,P,G,S".
+    Preprocessing (fastp):
+      --trim_front, --min_length, --quality_threshold, --read_length
+    """.stripIndent()
+    exit 0
+}
+
+include { GET_READS } from '../modules/reads'
+
+Channel.of(params.ranks.split(",")).set{ levels }
+
+process kraken {
+    tag "$id"
+    cpus { Math.min(8, params.threads as int) }
+    // Starting guess: should be a bit above the size of the Kraken2 database (hash.k2d).
+    // Check with: du -sh <kraken2_db>/hash.k2d
+    memory { 100.GB * task.attempt }
+    time   { 6.h    * task.attempt }
+    publishDir "${params.data_dir}/kraken2"
+
+    input:
+    tuple val(id), path(reads), path(json), path(html)
+
+    output:
+    tuple val(id), path("${id}.k2"), path("${id}.tsv")
+
+    script:
+    if (params.single_end)
+        """
+        kraken2 --db ${params.kraken2_db} \
+            --confidence ${params.confidence} \
+            --threads ${task.cpus} --gzip-compressed --output ${id}.k2 \
+            --memory-mapping --report ${id}.tsv ${reads}
+        """
+
+    else
+        """
+        kraken2 --db ${params.kraken2_db} --paired \
+            --confidence ${params.confidence} \
+            --threads ${task.cpus} --gzip-compressed --output ${id}.k2 \
+            --memory-mapping --report ${id}.tsv  ${reads[0]} ${reads[1]}
+        """
+}
+
+process count_taxa {
+    tag "${id}_${lev}"
+    // Bracken and kreport2mpa.py are single-threaded, so only 1 cpu is requested
+    cpus 1
+    memory { 4.GB * task.attempt }
+    time   { 1.h  * task.attempt }
+
+    input:
+    tuple val(id), path(kraken), path(report), val(lev)
+
+    output:
+    tuple val(id), val(lev), path("${lev}/${id}.b2"), path("${lev}/${id}_bracken_mpa.tsv")
+
+    """
+    mkdir -p ${lev} && \
+        sed 's/\\tR1\\t/\\tD\\t/g' ${report} > ${lev}/${report} && \
+        bracken -d ${params.kraken2_db} -i ${lev}/${report} \
+        -l ${lev} -o ${lev}/${id}.b2 -r ${params.read_length} \
+        -t ${params.threshold} -w ${lev}/${id}_bracken.tsv && \
+        kreport2mpa.py -r ${lev}/${id}_bracken.tsv -o ${lev}/${id}_bracken_mpa.tsv \
+        --no-intermediate-ranks
+    """
+}
+
+process merge_taxonomy {
+    tag "$lev"
+    cpus 1
+    memory { 8.GB * task.attempt }
+    time   { 1.h  * task.attempt }
+    publishDir "${params.data_dir}", mode: "copy", overwrite: true
+
+    input:
+    tuple val(lev), path(reports)
+
+    output:
+    path("${lev}_counts.csv")
+
+    """
+    #!/usr/bin/env python
+
+    from sys import stdin
+    from os import path
+    import pandas as pd
+    import re
+
+    ranks = pd.Series({
+        "d": "domain",
+        "k": "kingdom",
+        "p": "phylum",
+        "c": "class",
+        "o": "order",
+        "f": "family",
+        "g": "genus",
+        "s": "species"
+    })
+
+    def str_to_taxa(taxon):
+        taxon = taxon.split("|")
+        taxa = pd.Series({ranks[t.split("_", 1)[0]]: t.split("_", 1)[1] for t in taxon})
+        return taxa
+
+    read = []
+    lev = "${lev}"
+    input = "${reports.join(",")}"
+    paths = input.split(",")
+
+    for p in paths:
+        print(f"processing {p}...")
+        id = re.findall("(.+)_bracken_mpa.tsv", p)[0]
+        try:
+            counts = pd.read_csv(p, sep="\t", header=None)
+        except pd.errors.EmptyDataError:
+            continue
+        counts = counts[counts.iloc[:, 0].str.contains(
+            str("d" if lev == "D" else lev).lower() + "_")]
+        taxa = counts.iloc[:, 0].apply(str_to_taxa)
+        taxa["reads"] = counts.iloc[:, 1]
+        taxa["sample"] = id
+        read.append(taxa.dropna())
+    pd.concat(read, sort=False).to_csv("%s_counts.csv" % lev, index=False)
+    """
+}
+
+process multiqc {
+    cpus 1
+    memory { 4.GB * task.attempt }
+    time   { 1.h  * task.attempt }
+    publishDir "${params.data_dir}", mode: "copy", overwrite: true
+
+    input:
+    // the fastp JSON files and Kraken2 reports are passed in as real inputs instead of
+    // scanning the publish directories, so MultiQC only sees files from this run
+    path(fastp_jsons)
+    path(kraken_reports)
+
+    output:
+    path("multiqc_report.html")
+
+    """
+    multiqc .
+    """
+}
+
+workflow {
+    GET_READS("kraken.nf")
+
+    kraken(GET_READS.out.reads)
+    count_taxa(kraken.out.combine(levels))
+    count_taxa.out.map{ s -> tuple(s[1], s[3]) }
+        .groupTuple()
+        .set{ merge_groups }
+    merge_taxonomy(merge_groups)
+
+    multiqc(
+        GET_READS.out.fastp_json,
+        kraken.out.map { id, k2, report -> report }.collect()
+    )
+}

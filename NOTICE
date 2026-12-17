@@ -1,0 +1,37 @@
+This repository contains work derived from Gibbons-Lab/pipelines
+(https://github.com/Gibbons-Lab/pipelines), licensed under the Apache License 2.0.
+A copy of that licence is in LICENSE.
+
+Unmodified from that repository:
+  metaphlan/metaphlan.nf        (metagenomics/slurm/metaphlan.nf)
+  run_nextflow_slurm.sh         (metagenomics/slurm/run_nextflow_slurm.sh)
+
+Derived, with modifications:
+  nextflow.config               (metagenomics/slurm/nextflow.config)
+
+  kraken/kraken.nf              the preprocessing, Kraken2/Bracken, taxonomy-merging and MultiQC
+                                processes of metagenomics/slurm/main.nf
+  gene_quant/gene_quant.nf      the assembly, ORF-finding, clustering, mapping/counting and eggNOG
+                                annotation processes of metagenomics/slurm/main.nf
+  modules/preprocess.nf         the fastp process of metagenomics/slurm/main.nf
+
+Modifications made:
+  - main.nf was split into two pipelines, kraken.nf and gene_quant.nf, which share preprocessing but
+    otherwise run independently.
+  - The fastp process moved into modules/preprocess.nf, included by both, so the two cannot drift apart.
+  - Preprocessing now writes preprocess_manifest.json (tool, version, parameters). Pipelines look for
+    already-preprocessed reads and reuse them only when that record matches what they would themselves
+    have done; the rule is in bin/check_preprocessing.py. The fastp call additionally honours
+    --trim_front2 and --detect_adapter_for_pe, which the original did not expose.
+  - Process resource declarations are carried over from the original unchanged.
+  - nextflow.config declares `params.conda_env = null`. It already tested that attribute, which errors
+    when nothing declares it; upstream relies on its launcher always passing --conda_env, so the
+    pipelines now also run directly, without the launcher.
+
+Not derived from that repository:
+  cayman/                       Cayman CAZyme profiling, written for the 2023 ex vivo gut study and
+                                adapted here to run standalone.
+  bin/check_preprocessing.py
+  modules/reads.nf
+  preprocess/preprocess.nf
+  environments/
