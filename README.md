@@ -145,11 +145,16 @@ Run before pushing a change to any `.nf` file:
     bash tests/stub_test.sh            # all pipelines, seconds each
     bash tests/stub_test.sh kraken     # one of them
     bash tests/test_manifest.sh        # the manifest writer on its own
+    python3 tests/test_params.py       # every params.* is declared
 
 Every process has a `stub:` block, so `-stub-run` builds the whole DAG, binds every channel and checks the
 declared outputs appear, using no real tool, database or network. The script also exercises the reuse path
 end to end, resolves each pipeline under `-profile slurm` to catch config errors the local runs cannot
 see, and checks that the helper scripts resolve.
+
+`test_params.py` is worth running too: an undeclared `params.*` is not an error in Nextflow — it renders
+as the string `null` and reaches whatever command uses it, so the failure appears inside a tool, possibly
+at the last step of a long run.
 
 ## Layout
 

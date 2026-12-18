@@ -65,6 +65,8 @@ params.min_seqlen = 45
 // CAZy-family -> substrate map, built from the Cayman paper's Supplementary Table 1 by
 // scripts/build_cayman_substrate_map.py. Per-substrate units are skipped when this is empty.
 params.substrate_map = ""
+params.richness_rpkm = 1      // RPKM at or above which a family counts as present, for richness
+params.pcoa_axes = 10         // PCoA axes written out by the per-substrate units step
 
 params.help = false
 if (params.help) {
@@ -84,6 +86,8 @@ if (params.help) {
       --min_identity [double]     Cayman minimum alignment identity. Default 0.97.
       --min_seqlen [int]          Cayman minimum aligned length. Default 45.
       --substrate_map [str]       CAZy-family to substrate map (TSV). Omit to skip units.
+      --richness_rpkm [num]       RPKM at or above which a family counts as present. Default 1.
+      --pcoa_axes [int]           Number of PCoA axes to write. Default 10.
     Preprocessing (fastp), compared against the manifest when reusing reads:
       --trim_front, --trim_front2, --detect_adapter_for_pe, --min_length,
       --quality_threshold, --read_length
