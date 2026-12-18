@@ -14,7 +14,8 @@ and eggNOG annotation.
 
     conda env create -n metagenomics -f ../environments/metagenomics.yml
 
-Pass it with `--conda_env=$(conda info --base)/envs/metagenomics`.
+One environment serves every pipeline here; pass it with
+`--conda_env=$(conda info --base)/envs/metagenomics`.
 
 ## Database
 
@@ -53,8 +54,8 @@ same preprocessing this pipeline would do, the reads are reused; if it records s
 run stops and names the parameter that differs. If it is not there, the pipeline preprocesses the raw
 reads itself and writes the manifest for the next pipeline.
 
-All four pipelines in this repository share one recipe, so this normally just works. See the repository
-README for the recipe and for how it differs from the upstream shotgun pipelines.
+Every pipeline uses the same preprocessing parameters, so this normally just works. The repository
+README lists them.
 
 ## Options
 
