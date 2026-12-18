@@ -47,6 +47,10 @@ params.requires_performed = ""
 // Pinned in the source study's config/databases.yaml; checksums are verified by CAYMAN_FETCH_DB.
 // The catalogue and its CAZy annotation are fetched from Zenodo and checked against these digests. The
 // member paths are positions inside the published zips; the sha256s are of the extracted files.
+// Point --db_dir at a directory that already holds the BWA index and the CAZy annotation to skip both
+// the download and the index build. It must contain <index_prefix>.{amb,ann,bwt,pac,sa} and
+// <annotation_file>. Without it the database is fetched and indexed, which takes several hours.
+params.db_dir = ""
 params.db_record = "https://zenodo.org/records/10473258/files"
 params.db_catalogue_zip = "gene_catalogues.zip"
 params.db_catalogue_member = "gene_catalogues/GMGC10.human-gut.95nr.0.5.percent.prevalence.fna.gz"
@@ -73,6 +77,9 @@ if (params.help) {
       --allow_preprocessing_mismatch
                                   Reuse reads whose recorded preprocessing differs from this pipeline's.
       --threads [int]             Maximum threads for a single process.
+      --db_dir [str]              Directory holding a prebuilt BWA index and the CAZy annotation.
+                                  Given, the download and the index build are both skipped; set
+                                  --index_prefix to match the index files in it.
       --index_prefix [str]        BWA index prefix. Default "gmgc10_human_gut".
       --min_identity [double]     Cayman minimum alignment identity. Default 0.97.
       --min_seqlen [int]          Cayman minimum aligned length. Default 45.
@@ -253,18 +260,26 @@ process CAYMAN_UNITS {
 workflow {
     GET_READS("cayman.nf")
 
-    // One task per database file. The process emits them on a single channel, so they are told apart by
-    // extension: the catalogue is the .fna.gz, the CAZy annotation the .csv.
-    CAYMAN_FETCH_DB(Channel.of(
-        tuple(params.db_catalogue_zip,  params.db_catalogue_member,  params.db_catalogue_sha256),
-        tuple(params.db_annotation_zip, params.db_annotation_member, params.db_annotation_sha256)))
-    catalogue  = CAYMAN_FETCH_DB.out.file.filter { it.name.endsWith('.fna.gz') }
-    annotation = CAYMAN_FETCH_DB.out.file.filter { it.name.endsWith('.csv') }
+    if (params.db_dir) {
+        // An index that already exists: stage it as-is, no download and no index build.
+        log.info "cayman.nf: using the prebuilt database in ${params.db_dir}"
+        db = Channel.fromPath("${params.db_dir}/${params.index_prefix}.*", checkIfExists: true)
+            .mix(Channel.fromPath("${params.db_dir}/${params.annotation_file}", checkIfExists: true))
+            .collect()
+    } else {
+        // One task per database file. The process emits them on a single channel, so they are told apart
+        // by extension: the catalogue is the .fna.gz, the CAZy annotation the .csv.
+        CAYMAN_FETCH_DB(Channel.of(
+            tuple(params.db_catalogue_zip,  params.db_catalogue_member,  params.db_catalogue_sha256),
+            tuple(params.db_annotation_zip, params.db_annotation_member, params.db_annotation_sha256)))
+        catalogue  = CAYMAN_FETCH_DB.out.file.filter { it.name.endsWith('.fna.gz') }
+        annotation = CAYMAN_FETCH_DB.out.file.filter { it.name.endsWith('.csv') }
 
-    CAYMAN_INDEX(catalogue)
-    // mix, not combine: the index files and the annotation are gathered into one staging list, not
-    // paired up with each other.
-    db = CAYMAN_INDEX.out.index.mix(annotation).collect()
+        CAYMAN_INDEX(catalogue)
+        // mix, not combine: the index files and the annotation are gathered into one staging list, not
+        // paired up with each other.
+        db = CAYMAN_INDEX.out.index.mix(annotation).collect()
+    }
     CAYMAN_PROFILE(GET_READS.out.reads, db)
 
     // CAYMAN_MERGE also builds the per-sample QC table (reads after filtering), which it reads from the

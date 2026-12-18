@@ -19,9 +19,14 @@ One environment serves every pipeline here; pass it with
 
 ## Database
 
-Nothing to download by hand. `CAYMAN_FETCH_DB` pulls the catalogue and its CAZy annotation from
-[Zenodo record 10473258](https://zenodo.org/records/10473258) on the first run and verifies their
-checksums. The compute nodes need outbound network access for that step; if they do not have it, fetch
+If you already have an indexed catalogue, point `--db_dir` at it and both the download and the index
+build are skipped. The directory needs `<index_prefix>.{amb,ann,bwt,pac,sa}` and the annotation CSV, and
+`--index_prefix` has to match the index files:
+
+    --db_dir=/path/to/cayman/db --index_prefix=GMGC10_human_gut_0.5pct
+
+Otherwise `CAYMAN_FETCH_DB` pulls the catalogue and its CAZy annotation from
+[Zenodo record 10473258](https://zenodo.org/records/10473258) and verifies their checksums. The compute nodes need outbound network access for that step; if they do not have it, fetch
 the files somewhere that does and point `--db_record` at a local copy.
 
 `CAYMAN_INDEX` then builds a BWA index — roughly 18 GB and several hours, done once and reused.

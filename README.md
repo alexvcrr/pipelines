@@ -37,7 +37,7 @@ Only Cayman's is downloaded for you. Sizes are approximate.
 | `kraken.nf` | Kraken2 index **with Bracken files** | ~95 GB | `--kraken2_db` |
 | `gene_quant.nf` | eggNOG v5 | ~48 GB | `--eggnog_refs` |
 | `metaphlan.nf` | MetaPhlAn 4 bowtie2 index | ~24 GB | `--mpa_db`, `--mpa_index` |
-| `cayman.nf` | GMGC10 catalogue + CAZy annotation | fetched by the pipeline | `--db_record` |
+| `cayman.nf` | GMGC10 catalogue + CAZy annotation | fetched by the pipeline | `--db_dir` or `--db_record` |
 
 **Kraken2 + Bracken.** Build with `kraken2-build` plus `bracken-build`, or download a prebuilt index from
 the [Kraken2 index collection](https://benlangmead.github.io/aws-indexes/k2) (PlusPF is what the defaults
@@ -59,7 +59,8 @@ never be merged.
 
 **Cayman.** Fetched from [Zenodo record 10473258](https://zenodo.org/records/10473258) on first run with
 checksums verified, so there is nothing to do by hand, but the compute nodes need outbound network
-access. The BWA index it then builds takes ~18 GB and several hours, once, and is reused afterwards.
+access, and the BWA index it then builds takes ~18 GB and several hours. To use an index you already have,
+pass `--db_dir` with a matching `--index_prefix` and both steps are skipped.
 Per-substrate units also need a CAZy-family-to-substrate map, which is not published as a file: build it
 with `cayman/scripts/build_cayman_substrate_map.py` and pass `--substrate_map`. Without it the RPKM tables
 are still produced and only the last step is skipped.
