@@ -30,22 +30,40 @@ See `environments/README.md` for the pinned packages.
 
 ### Databases
 
-Only Cayman's is downloaded for you. Sizes are approximate.
+Each must be fetched once before the first real run. Sizes are approximate.
 
 | Pipeline | Database | Size | Parameter |
 |---|---|---|---|
-| `kraken.nf` | Kraken2 index **with Bracken files** | ~95 GB | `--kraken2_db` |
+| `kraken.nf` | UHGG v2.0.1 Kraken2 index **with Bracken files** | ~29 GB | `--kraken2_db` |
 | `gene_quant.nf` | eggNOG v5 | ~48 GB | `--eggnog_refs` |
 | `metaphlan.nf` | MetaPhlAn 4 bowtie2 index | ~24 GB | `--mpa_db`, `--mpa_index` |
-| `cayman.nf` | GMGC10 catalogue + CAZy annotation | fetched by the pipeline | `--db_dir` or `--db_record` |
+| `cayman.nf` | GMGC10 catalogue + CAZy annotation, indexed | ~21 GB | `--db_dir`, or `--db_record` to fetch |
 
-**Kraken2 + Bracken.** Build with `kraken2-build` plus `bracken-build`, or download a prebuilt index from
-the [Kraken2 index collection](https://benlangmead.github.io/aws-indexes/k2) (PlusPF is what the defaults
-assume). The directory needs the Kraken2 hash (`hash.k2d`, `opts.k2d`, `taxo.k2d`) **and** the Bracken
-file for your read length, e.g. `database150mers.kmer_distrib` — `count_taxa` runs
-`bracken -r ${read_length}`, so a database built without `bracken-build` classifies fine and then fails at
-the Bracken step. `kraken.nf` passes `--memory-mapping`, so the index is read from disk: put it on fast
-storage rather than a slow network mount.
+**Kraken2 + Bracken.** The default is the UHGG v2.0.1 human-gut catalogue, which MGnify publishes as a
+ready-built Kraken2 database with the Bracken files already in it:
+
+    wget -r -np -nH --cut-dirs=6 -R "index.html*" \
+      https://ftp.ebi.ac.uk/pub/databases/metagenomics/mgnify_genomes/human-gut/v2.0.1/kraken2_db_uhgg_v2.0.1/
+
+UHGG is built from metagenome-assembled genomes as well as isolates, so it covers gut species that have no
+isolate genome in RefSeq. On human faecal data that is the difference between classifying a minority of
+reads and most of them: against a RefSeq complete-genome database, a UHGG-based database classified 44.6%
+more reads across 1,022 faecal samples ([Kim et al. 2021, *Genome Medicine*
+13](https://pmc.ncbi.nlm.nih.gov/articles/PMC8394144/), PMC8394144). The general-purpose indexes
+([the index collection](https://benlangmead.github.io/aws-indexes/k2), e.g. PlusPF) are the alternative when
+the samples are not gut; set one with `--kraken2_db`.
+
+Two consequences of UHGG worth knowing. **Its taxonomy is GTDB, not NCBI**: names follow GTDB
+(`Methanobacteriota`, not `Euryarchaeota`) and the taxon IDs are catalogue-specific, so they must not be
+joined to NCBI taxids or merged with profiles from an NCBI-based database. In particular, override
+`--kraken2_db` with an NCBI-taxonomy database when the profile feeds AGORA2 / MICOM, which matches on
+NCBI-style names (see [kraken/README.md](kraken/README.md#database)). And it ships abundance-estimation
+files for 50/100/150/200/250-mers only, so `--read_length` has to be one of those (the default, 150, is).
+
+Whatever database you use, the directory needs the Kraken2 hash (`hash.k2d`, `opts.k2d`, `taxo.k2d`) **and**
+the matching `database<read_length>mers.kmer_distrib`: one built without the abundance-estimation step
+classifies fine and then fails at `count_taxa`. `kraken.nf` passes `--memory-mapping`, so the index is read
+from disk — put it on fast storage rather than a slow network mount.
 
 **eggNOG.** Fetch with `download_eggnog_data.py --data_dir /path/to/eggnog`. `eggnog.db` alone is ~39 GB,
 and `gene_quant.nf` defaults to `--eggnog_extra="--dbmem"`, which loads all of it into RAM on top of the
@@ -57,10 +75,17 @@ smaller node.
 `--mpa_db` and `--mpa_index`, and keep them consistent — profiles built against different indexes must
 never be merged.
 
-**Cayman.** Fetched from [Zenodo record 10473258](https://zenodo.org/records/10473258) on first run with
-checksums verified, so there is nothing to do by hand, but the compute nodes need outbound network
-access, and the BWA index it then builds takes ~18 GB and several hours. To use an index you already have,
-pass `--db_dir` with a matching `--index_prefix` and both steps are skipped.
+**Cayman.** Two ways to get it. If an indexed copy already exists, point `--db_dir` at it with an
+`--index_prefix` matching its index files, and the pipeline uses it as-is:
+
+    --db_dir=/path/to/cayman/db --index_prefix=GMGC10_human_gut_0.5pct
+
+Otherwise the pipeline fetches the catalogue and CAZy annotation from
+[Zenodo record 10473258](https://zenodo.org/records/10473258), verifies their checksums, and builds the
+index itself. That path needs outbound network access on the compute nodes and takes several hours, nearly
+all of it in the index build. Either way the finished database is ~21 GB: ~18 GB of index
+(`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`), the 2.8 GB catalogue and a 0.1 GB annotation CSV — so it is worth
+building once and reusing with `--db_dir` from then on.
 Per-substrate units also need a CAZy-family-to-substrate map, which is not published as a file: build it
 with `cayman/scripts/build_cayman_substrate_map.py` and pass `--substrate_map`. Without it the RPKM tables
 are still produced and only the last step is skipped.

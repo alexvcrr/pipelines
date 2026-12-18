@@ -52,7 +52,9 @@ params.detect_adapter_for_pe = true
 params.force_preprocess = false
 
 // ---- Kraken2 / Bracken --------------------------------------------------------------------------
-params.kraken2_db = "/proj/gibbons/refs/kraken2_pluspf"
+// UHGG v2.0.1: a human-gut genome catalogue including MAGs, so it covers gut species that have no
+// isolate genome in RefSeq. Names and taxids follow GTDB, NOT NCBI -- see kraken/README.md.
+params.kraken2_db = "/proj/gibbons/refs/kraken2_db_uhgg_v2.0.1"
 params.confidence = 0.3        // Kraken2 confidence threshold
 params.threshold = 10          // smallest abundance threshold used by Bracken
 params.ranks = "D,P,G,S"       // taxonomic levels to produce tables for

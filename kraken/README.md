@@ -17,17 +17,33 @@ One environment serves every pipeline here; pass it with
 
 ## Database
 
-A Kraken2 index **that also carries Bracken files** (~95 GB for PlusPF). Build one with `kraken2-build`
-plus `bracken-build`, or download a prebuilt index from the
-[Kraken2 index collection](https://benlangmead.github.io/aws-indexes/k2).
+The default is the **UHGG v2.0.1 human-gut catalogue** (~29 GB), which MGnify publishes ready-built with its
+abundance-estimation files included — see the [top-level README](../README.md#databases) for the download
+command. UHGG is assembled from metagenome-assembled genomes as well as isolates, so it covers gut species
+that have no isolate genome in RefSeq; on faecal data that is worth a large fraction of reads.
+
+**Its taxonomy is GTDB, not NCBI.** Names follow GTDB (`Methanobacteriota`, not `Euryarchaeota`) and the
+taxon IDs are catalogue-specific. Do not join them to NCBI taxids, and do not merge these profiles with ones
+built against an NCBI-based database.
+
+**If the profile will feed AGORA2 / MICOM metabolic models, override this default.** AGORA2 is keyed on
+NCBI-style organism names, and GTDB renames much of what it matches on -- `Bacteroides` split into
+`Phocaeicola`, `Firmicutes` to `Bacillota`, `Clostridium` broken up -- so a GTDB-named profile matches far
+fewer models, quietly. For that use an NCBI-taxonomy database:
+
+    --kraken2_db=/path/to/k2_standard_or_pluspf
+
+For samples that are not human gut, likewise use a general-purpose index
+([the index collection](https://benlangmead.github.io/aws-indexes/k2)) via `--kraken2_db`.
 
 The directory must contain both:
 
     hash.k2d  opts.k2d  taxo.k2d        # Kraken2
-    database150mers.kmer_distrib        # Bracken, for --read_length 150
+    database150mers.kmer_distrib        # abundance estimation, for --read_length 150
 
-`count_taxa` runs `bracken -r ${read_length}`, so the file matching your `--read_length` has to exist. An
-index built without `bracken-build` classifies fine and then fails at the Bracken step.
+`count_taxa` estimates abundances at `--read_length`, so the matching file has to exist. An index built
+without that step classifies fine and then fails at `count_taxa`. UHGG ships 50/100/150/200/250-mers, so
+`--read_length` must be one of those; the default is 150.
 
 This pipeline passes `--memory-mapping`, so the index is read from disk rather than loaded into RAM. Put
 it on fast local or parallel storage; on a slow network mount this step dominates the runtime.
@@ -36,13 +52,13 @@ it on fast local or parallel storage; on a slow network mount this step dominate
 
     nextflow run kraken/kraken.nf \\
         --data_dir=/path/to/study \\
-        --kraken2_db=/path/to/kraken2_pluspf \\
+        --kraken2_db=/path/to/kraken2_db_uhgg_v2.0.1 \\
         --conda_env=$(conda info --base)/envs/metagenomics
 
 On SLURM:
 
     sbatch -p <queue> run_nextflow_slurm.sh -s kraken/kraken.nf -e $ENV -q <queue> \\
-           -- --data_dir=/path/to/study --kraken2_db=/path/to/kraken2_pluspf --max_jobs=4
+           -- --data_dir=/path/to/study --kraken2_db=/path/to/kraken2_db_uhgg_v2.0.1 --max_jobs=4
 
 ## Reusing preprocessed reads
 

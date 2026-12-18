@@ -16,6 +16,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO="$PWD"
 PIPELINES=("${@:-preprocess kraken gene_quant cayman metaphlan}")
+# The helpers check reads every pipeline's .nf, so it resolves script references against every pipeline
+# directory -- not just the ones selected on the command line, which would report the others as missing.
+ALL_PIPELINES=(preprocess kraken gene_quant cayman metaphlan)
 read -r -a PIPELINES <<< "${PIPELINES[*]}"
 
 WORK="$(mktemp -d -t nf_stub_XXXXXX)"
@@ -41,7 +44,7 @@ while read -r ref; do
 done < <(grep -ohE '\$\{moduleDir\}/\.\./bin/[A-Za-z0-9_.-]+' modules/*.nf | sort -u)
 while read -r ref; do
     f="${ref#\$\{projectDir\}/}"
-    for p in "${PIPELINES[@]}"; do
+    for p in "${ALL_PIPELINES[@]}"; do
         [[ -f "$REPO/$p/$f" ]] && continue 2
     done
     missing+=" $f"
