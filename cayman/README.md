@@ -13,9 +13,9 @@ Written for the 2023 ex vivo gut study and adapted here to run standalone.
 
 ## Environment
 
-    conda env create -n cayman -f ../environments/cayman_env.yml
+    conda env create -n metagenomics -f ../environments/metagenomics.yml
 
-Pass it with `--conda_env=$(conda info --base)/envs/cayman`.
+Pass it with `--conda_env=$(conda info --base)/envs/metagenomics`.
 
 ## Database
 
@@ -43,12 +43,12 @@ libraries takes roughly a day. Set `--max_jobs` accordingly rather than discover
 ## Run
 
     nextflow run cayman/cayman.nf \\
-        --data_dir=/path/to/study --conda_env=$(conda info --base)/envs/cayman
+        --data_dir=/path/to/study --conda_env=$(conda info --base)/envs/metagenomics
 
 On SLURM, with a smaller job limit because of the memory:
 
-    CAYMAN_ENV=$(conda info --base)/envs/cayman
-    sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $CAYMAN_ENV -q <queue> \\
+    ENV=$(conda info --base)/envs/metagenomics
+    sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $ENV -q <queue> \\
            -- --data_dir=/path/to/study --max_jobs=6
 
 ## Reusing preprocessed reads

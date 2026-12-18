@@ -108,6 +108,10 @@ process metaphlan {
         --add_viruses \
         -o ${id}_metaphlan.txt
     """
+    stub:
+    """
+    touch ${id}_metaphlan.txt
+    """
 }
 
 process merge_metaphlan {
@@ -126,6 +130,10 @@ process merge_metaphlan {
     script:
     "merge_metaphlan_tables.py ${profiles} > metaphlan_abundance_table.txt"
 
+    stub:
+    """
+    touch metaphlan_abundance_table.txt
+    """
 }
 
 process reformat_output {
@@ -140,6 +148,7 @@ process reformat_output {
     output:
     tuple path("P_counts.csv"), path("F_counts.csv"), path("G_counts.csv"), path("S_counts.csv")
 
+    script:
     """
     #!/usr/bin/env python
 
@@ -185,6 +194,10 @@ process reformat_output {
 
     """
 
+    stub:
+    """
+    touch P_counts.csv F_counts.csv G_counts.csv S_counts.csv
+    """
 }
 
 process multiqc {
@@ -201,8 +214,13 @@ process multiqc {
     output:
     path("multiqc_report.html")
 
+    script:
     """
     multiqc .
+    """
+    stub:
+    """
+    touch multiqc_report.html
     """
 }
 

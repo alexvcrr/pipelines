@@ -96,7 +96,7 @@ process kraken {
     publishDir "${params.data_dir}/kraken2"
 
     input:
-    tuple val(id), path(reads), path(json), path(html)
+    tuple val(id), path(reads)
 
     output:
     tuple val(id), path("${id}.k2"), path("${id}.tsv")
@@ -117,6 +117,10 @@ process kraken {
             --threads ${task.cpus} --gzip-compressed --output ${id}.k2 \
             --memory-mapping --report ${id}.tsv  ${reads[0]} ${reads[1]}
         """
+    stub:
+    """
+    touch ${id}.k2 ${id}.tsv
+    """
 }
 
 process count_taxa {
@@ -132,6 +136,7 @@ process count_taxa {
     output:
     tuple val(id), val(lev), path("${lev}/${id}.b2"), path("${lev}/${id}_bracken_mpa.tsv")
 
+    script:
     """
     mkdir -p ${lev} && \
         sed 's/\\tR1\\t/\\tD\\t/g' ${report} > ${lev}/${report} && \
@@ -140,6 +145,11 @@ process count_taxa {
         -t ${params.threshold} -w ${lev}/${id}_bracken.tsv && \
         kreport2mpa.py -r ${lev}/${id}_bracken.tsv -o ${lev}/${id}_bracken_mpa.tsv \
         --no-intermediate-ranks
+    """
+    stub:
+    """
+    mkdir -p ${lev}
+    touch ${lev}/${id}.b2 ${lev}/${id}_bracken_mpa.tsv
     """
 }
 
@@ -156,6 +166,7 @@ process merge_taxonomy {
     output:
     path("${lev}_counts.csv")
 
+    script:
     """
     #!/usr/bin/env python
 
@@ -200,6 +211,10 @@ process merge_taxonomy {
         read.append(taxa.dropna())
     pd.concat(read, sort=False).to_csv("%s_counts.csv" % lev, index=False)
     """
+    stub:
+    """
+    touch ${lev}_counts.csv
+    """
 }
 
 process multiqc {
@@ -217,8 +232,13 @@ process multiqc {
     output:
     path("multiqc_report.html")
 
+    script:
     """
     multiqc .
+    """
+    stub:
+    """
+    touch multiqc_report.html
     """
 }
 

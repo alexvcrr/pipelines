@@ -18,15 +18,15 @@ path is used as given.
 
 ## Environment
 
-    conda env create -n metaphlan -f ../environments/metaphlan_env.yml
+    conda env create -n metagenomics -f ../environments/metagenomics.yml
 
-Pass it with `--conda_env=$(conda info --base)/envs/metaphlan`.
+Pass it with `--conda_env=$(conda info --base)/envs/metagenomics`.
 
 ## Database
 
 MetaPhlAn fetches and indexes its own (~24 GB):
 
-    conda activate metaphlan
+    conda activate metagenomics
     metaphlan --install --index mpa_vJun23_CHOCOPhlAnSGB_202403 --bowtie2db /path/to/mpa_db
 
 Pass both `--mpa_db` (the directory) and `--mpa_index` (the index name). **They must agree**, and profiles
@@ -38,7 +38,7 @@ comparable.
     nextflow run metaphlan/metaphlan.nf \\
         --data_dir=/path/to/study \\
         --mpa_db=/path/to/mpa_db --mpa_index=mpa_vJun23_CHOCOPhlAnSGB_202403 \\
-        --conda_env=$(conda info --base)/envs/metaphlan
+        --conda_env=$(conda info --base)/envs/metagenomics
 
 ## Options
 

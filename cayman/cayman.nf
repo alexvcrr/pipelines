@@ -45,7 +45,15 @@ params.requires_performed = ""
 
 // ---- Cayman and its database --------------------------------------------------------------------
 // Pinned in the source study's config/databases.yaml; checksums are verified by CAYMAN_FETCH_DB.
+// The catalogue and its CAZy annotation are fetched from Zenodo and checked against these digests. The
+// member paths are positions inside the published zips; the sha256s are of the extracted files.
 params.db_record = "https://zenodo.org/records/10473258/files"
+params.db_catalogue_zip = "gene_catalogues.zip"
+params.db_catalogue_member = "gene_catalogues/GMGC10.human-gut.95nr.0.5.percent.prevalence.fna.gz"
+params.db_catalogue_sha256 = "052257674ebe0f06123d494a8e3ac2f4bdd36cc9b137d95bab6ae81fea3810a8"
+params.db_annotation_zip = "gene_catalogue_annotations.zip"
+params.db_annotation_member = "annots/GMGC10.human-gut.95nr.no-rare.0.5.percent.prevalence_all_v3_FINAL.csv"
+params.db_annotation_sha256 = "8a564362cf92511ddb2d5c12c3e9a990b72db3ecca8351630cf5568c797a0bfe"
 params.index_prefix = "gmgc10_human_gut"
 params.annotation_file = "GMGC10.human-gut.95nr.no-rare.0.5.percent.prevalence_all_v3_FINAL.csv"
 params.min_identity = 0.97
@@ -245,10 +253,18 @@ process CAYMAN_UNITS {
 workflow {
     GET_READS("cayman.nf")
 
-    CAYMAN_FETCH_DB()
-    CAYMAN_INDEX(CAYMAN_FETCH_DB.out.catalogue)
+    // One task per database file. The process emits them on a single channel, so they are told apart by
+    // extension: the catalogue is the .fna.gz, the CAZy annotation the .csv.
+    CAYMAN_FETCH_DB(Channel.of(
+        tuple(params.db_catalogue_zip,  params.db_catalogue_member,  params.db_catalogue_sha256),
+        tuple(params.db_annotation_zip, params.db_annotation_member, params.db_annotation_sha256)))
+    catalogue  = CAYMAN_FETCH_DB.out.file.filter { it.name.endsWith('.fna.gz') }
+    annotation = CAYMAN_FETCH_DB.out.file.filter { it.name.endsWith('.csv') }
 
-    db = CAYMAN_INDEX.out.index.combine(CAYMAN_FETCH_DB.out.annotation).collect()
+    CAYMAN_INDEX(catalogue)
+    // mix, not combine: the index files and the annotation are gathered into one staging list, not
+    // paired up with each other.
+    db = CAYMAN_INDEX.out.index.mix(annotation).collect()
     CAYMAN_PROFILE(GET_READS.out.reads, db)
 
     // CAYMAN_MERGE also builds the per-sample QC table (reads after filtering), which it reads from the

@@ -11,7 +11,7 @@ once per pipeline.
 
 ## Environment
 
-    conda env create -n metagenomics -f ../environments/metagenomics_env.yml
+    conda env create -n metagenomics -f ../environments/metagenomics.yml
     conda activate metagenomics
 
 Any environment with fastp will run it, but use the **same one every time**: the environments in this

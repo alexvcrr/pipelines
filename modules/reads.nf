@@ -78,7 +78,10 @@ workflow GET_READS {
 }
 
 // Compares the manifest with what this pipeline would have done. The rule itself is in
-// bin/check_preprocessing.py -- Nextflow puts bin/ on PATH for processes, so it is called by name.
+// bin/check_preprocessing.py, addressed through moduleDir. Nextflow only puts bin/ on PATH when it sits
+// beside the MAIN script, and here the main script is <pipeline>/<pipeline>.nf while bin/ is at the repo
+// root -- so calling it by name fails with exit 127. moduleDir is this file's own directory, which makes
+// the path correct whichever pipeline is running and wherever it was launched from.
 process CHECK_PREPROCESSING {
     cpus 1
     memory { 2.GB * task.attempt }
@@ -97,7 +100,7 @@ process CHECK_PREPROCESSING {
     def needs = (params.requires_performed ?: "").toString().trim()
     def require = needs ? "--require-performed ${needs.split(',').join(' ')}" : ""
     """
-    check_preprocessing.py --manifest ${manifest} ${waive} ${require} \
+    ${moduleDir}/../bin/check_preprocessing.py --manifest ${manifest} ${waive} ${require} \
         --json-out used_preprocessing.json \
         --expect single_end=${params.single_end} trim_front=${params.trim_front} \
                  min_length=${params.min_length} quality_threshold=${params.quality_threshold} \

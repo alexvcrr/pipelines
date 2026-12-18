@@ -1,55 +1,54 @@
 # Environments
 
-Two flavours of spec per pipeline, because they answer different questions:
+One environment, `metagenomics.yml`, for every pipeline here. It includes **Nextflow itself**, so it is
+the only thing you need:
 
-| | Files | Use it to |
-|---|---|---|
-| **Minimal** | `metagenomics_env.yml`, `cayman_env.yml`, `metaphlan_env.yml` | get started; solves on any platform, at whatever versions the channels currently offer |
-| **Exact export** | `metagenomics.yml`, `cayman.yml`, `metaphlan.yml` | reproduce a specific run; every package pinned, Linux x86_64 only |
+    conda env create -n metagenomics -f environments/metagenomics.yml
+    conda activate metagenomics
 
-The minimal specs list only the tools the pipelines actually invoke. For `metagenomics` that is fastp,
-kraken2, bracken, krakentools, megahit, prodigal, mmseqs2, salmon, diamond, eggnog-mapper and multiqc —
-note that these pipelines quantify with **salmon** and never call bwa or samtools, although the exported
-environment contains both.
+Then point a pipeline at it:
 
-The exports below were taken from working environments on the lab cluster (Linux x86_64):
-
-| File | Pipeline | Key tools |
-|---|---|---|
-| `metagenomics.yml` | `kraken.nf`, `gene_quant.nf` | fastp 0.24.1, kraken2 2.1.2, bracken 2.6.0, megahit 1.2.9, prodigal 2.6.3, bwa 0.7.19, diamond 2.1.11, eggnog-mapper 2.1.12 (pip), multiqc 1.16 |
-| `cayman.yml` | `cayman.nf` | cayman 0.13.0, fastp 1.4.0, bwa 0.7.19, samtools 1.25 |
-| `metaphlan.yml` | `metaphlan.nf` | metaphlan 4.1.1, fastp 0.24.0, diamond 2.1.11, samtools 1.21 |
-
-Create one and pass it to a pipeline with `--conda_env`:
-
-    conda env create -n metagenomics -f environments/metagenomics_env.yml   # minimal
-    conda env create -n metagenomics -f environments/metagenomics.yml       # exact
     --conda_env=$(conda info --base)/envs/metagenomics
 
-`nextflow.config` applies that environment to every process in the pipeline.
+`nextflow.config` applies that environment to every process in the run.
 
-## Two things to know about these files
+## Why one environment works
 
-**They are exports, not curated specs.** `conda env export --no-builds` records every package in the
-environment at the version installed, transitive dependencies included. That makes them exact but
-platform-specific: they are known to solve on Linux x86_64 and may not solve elsewhere. For a portable
-spec, start from the key tools in the table above rather than from these files.
-
-**The fastp versions differ: 0.24.1, 1.4.0 and 0.24.0.** This is why preprocessing carries a manifest (see
-the repository README). fastp 1.0 was a major release, so reads trimmed in one environment are not
-identical to reads trimmed in another, and the pipelines check the record before reusing each other's
-output.
-
-Aligning the versions is not free. On the cluster these came from, `fastp=1.4.0` cannot be installed into
-the `metagenomics` environment without downgrading `metabat2` from 2.17 to 2.12.1:
+The obvious objection is fastp. The pipelines came from three separate environments carrying three
+different fastp versions (0.24.1, 0.24.0 and 1.4.0), and aligning them looked blocked:
 
     fastp 1.4.0   requires libdeflate >=1.25,<1.26
     metabat2 2.17 requires libdeflate >=1.22,<1.23
 
-so the two cannot coexist, and pinning metabat2 makes the solve fail outright. Installing it into the
-`metaphlan` environment does solve cleanly, with no functional package regressing, though it carries
-`libstdcxx` 14.2 → 16.2 and `pysam` 0.22.1 → 0.23.0 with it.
+But **no pipeline in this repository calls metabat2**. It was only ever in the way because the lab's
+existing `metagenomics` environment happened to contain it, left over from binning work these pipelines
+do not do. Drop it and the whole set solves with fastp 1.4.0 for everything, which is what this file does.
 
-If you want one fastp across all pipelines, the clean route is a small dedicated preprocessing environment
-holding fastp alone, used for `preprocess.nf` only, leaving the analysis environments untouched. The
-manifest then records one version instead of three.
+That removes the reason the three environments existed. The preprocessing manifest still records the fastp
+version that made the reads — it costs nothing and stays correct if someone runs a pipeline from a
+different environment — but with one environment there is nothing to drift.
+
+## What is pinned, and why
+
+Everything is left to the solver except four packages, each because the newest version is not the one
+these pipelines and their databases expect:
+
+| Pin | Reason |
+|---|---|
+| `eggnog-mapper>=2.1.12,<3.0.0a0` | 2.x is what the eggNOG v5 database is built for. The `a0` matters: `<3` alone still admits the `3.0.0b6` pre-release, since conda orders a pre-release below its release. |
+| `metaphlan>=4.1,<4.2` | Matches the `mpa_vJun23_CHOCOPhlAnSGB_202403` index. Profiles built against different indexes must never be merged, so changing version means re-profiling everything. |
+| `salmon>=1.10,<2.0.0a0` | 2.x changed the index format; 1.x is what the gene_quant recipe was built on. |
+| `nextflow>=24.10` | The DSL these pipelines use. |
+
+The package list itself comes from the commands the pipelines actually run, not from an export. Reading
+the processes turned up two things a tool-name guess would miss: `gene_quant.nf` quantifies with
+**salmon**, and `count_taxa` needs **`kreport2mpa.py` from krakentools**. An environment missing either
+fails partway through a run rather than at the start.
+
+## Reproducing a specific run
+
+This file says what the pipelines need, not what a particular run used. For that, read the run's own
+record: Nextflow writes `nf_reports/trace.txt`, and the pipelines record tool versions in their outputs
+(the preprocessing manifest, the Cayman QC table). If you need a byte-exact rebuild, take
+`conda list --explicit` from the environment that produced the results and keep it *with those results*,
+rather than here, where it would drift out of date.

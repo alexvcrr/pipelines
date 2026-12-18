@@ -5,13 +5,13 @@ Nextflow pipelines for shotgun metagenomics, set up to run on SLURM with conda.
 Four analysis pipelines over one shared preprocessing step. **Each has its own README** with its environment,
 database and run instructions; this page covers what they have in common.
 
-| Pipeline | What it does | Env |
-|---|---|---|
-| `preprocess/preprocess.nf` | fastp → filtered reads + a manifest describing how they were made | any with fastp |
-| `kraken/kraken.nf` | Kraken2 → Bracken → merged abundance tables → MultiQC | `metagenomics` |
-| `gene_quant/gene_quant.nf` | MEGAHIT → ORFs → clustering → mapping/counting → eggNOG annotation | `metagenomics` |
-| `cayman/cayman.nf` | Cayman CAZyme profiling against the GMGC10 human-gut catalogue | `cayman` |
-| `metaphlan/metaphlan.nf` | MetaPhlAn 4 taxonomic profiling | `metaphlan` |
+| Pipeline | What it does |
+|---|---|
+| `preprocess/preprocess.nf` | fastp → filtered reads + a manifest describing how they were made |
+| `kraken/kraken.nf` | Kraken2 → Bracken → merged abundance tables → MultiQC |
+| `gene_quant/gene_quant.nf` | MEGAHIT → ORFs → clustering → mapping/counting → eggNOG annotation |
+| `cayman/cayman.nf` | Cayman CAZyme profiling against the GMGC10 human-gut catalogue |
+| `metaphlan/metaphlan.nf` | MetaPhlAn 4 taxonomic profiling |
 
 `kraken.nf` and `gene_quant.nf` were one pipeline (`metagenomics/slurm/main.nf` in
 [Gibbons-Lab/pipelines](https://github.com/Gibbons-Lab/pipelines)); see NOTICE. They were split because
@@ -25,12 +25,13 @@ memory-hungry), and you usually want to re-run one without the other.
 
 One conda environment per pipeline, created from the exports in `environments/`:
 
-    conda env create -n metagenomics -f environments/metagenomics_env.yml   # kraken.nf, gene_quant.nf
-    conda env create -n cayman       -f environments/cayman_env.yml         # cayman.nf
-    conda env create -n metaphlan    -f environments/metaphlan_env.yml      # metaphlan.nf
+    conda env create -n metagenomics -f environments/metagenomics.yml
+    conda activate metagenomics
 
-Those are the minimal specs, which solve on any platform. To reproduce a specific run instead, use the
-exact exports (`metagenomics.yml` and friends) — see `environments/README.md`.
+One environment for all five pipelines, Nextflow included, so this is the only thing you need: nothing to
+module load and nothing else to install. It carries fastp 1.4.0 for every pipeline — the metabat2 conflict
+that made that look impossible does not apply here, because no pipeline in this repository uses metabat2.
+See `environments/README.md` for what is pinned and why.
 
 Pass one to a pipeline with `--conda_env`, or with `-e` if you use the SLURM launcher:
 
@@ -40,9 +41,6 @@ Pass one to a pipeline with `--conda_env`, or with `-e` if you use the SLURM lau
 three will run it — but use the *same* one every time, because the environments carry different fastp
 versions and the manifest records which one made the reads. See `environments/README.md` for why that
 matters and what aligning the versions would cost.
-
-Nextflow itself is not in these environments; it needs to be on `PATH` (or loaded as a module) before you
-launch.
 
 ### 2. Databases
 
@@ -122,8 +120,7 @@ one environment, which is what you want when more than one pipeline will run:
     nextflow run preprocess/preprocess.nf  --data_dir=/path/to/study --conda_env=$ENV
     nextflow run kraken/kraken.nf          --data_dir=/path/to/study --kraken2_db=/path/to/k2 --conda_env=$ENV
     nextflow run gene_quant/gene_quant.nf  --data_dir=/path/to/study --eggnog_refs=/path/to/eg --conda_env=$ENV
-    nextflow run cayman/cayman.nf          --data_dir=/path/to/study \
-        --conda_env=$(conda info --base)/envs/cayman
+    nextflow run cayman/cayman.nf          --data_dir=/path/to/study --conda_env=$ENV
 
 **On SLURM**, launch the Nextflow head job itself as a job, so it is not killed with your login session.
 `-s` is the pipeline, `-e` the environment, `-q` the queue; everything after `--` goes to the pipeline:
@@ -133,8 +130,7 @@ one environment, which is what you want when more than one pipeline will run:
 
 Cayman is the memory-hungry one — about 26.5 GB per library — so give it a smaller `--max_jobs`:
 
-    CAYMAN_ENV=$(conda info --base)/envs/cayman
-    sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $CAYMAN_ENV -q <queue> \
+    sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $ENV -q <queue> \
            -- --data_dir=/path/to/study --max_jobs=6
 
 **Single-end reads**, and a machine that cannot hold the eggNOG database in RAM:
@@ -153,6 +149,24 @@ reads are found as before and are not redone:
 
     nextflow run gene_quant/gene_quant.nf --data_dir=/path/to/study --eggnog_refs=/path/to/eggnog \
         --conda_env=$ENV -resume
+
+## Testing a change
+
+    bash tests/stub_test.sh            # all pipelines, a few seconds each
+    bash tests/stub_test.sh kraken     # one of them
+
+Every process has a `stub:` block, so `-stub-run` builds the whole DAG, binds every channel and checks
+that each process produces the files it declares -- without a single real tool, database or conda
+environment. The script also runs `preprocess.nf` and then `metaphlan.nf` over the same directory, which
+is the only check that the reuse path actually works end to end, and resolves each pipeline under
+`-profile slurm` to catch config errors that the local stub runs cannot see.
+
+This is worth more than it sounds. `nextflow inspect` never enters the workflow block, and `-preview`
+resolves the DAG without binding process inputs -- so neither can see an input declared as a four-element
+tuple being handed a two-element one. Both `kraken.nf` and `gene_quant.nf` shipped with exactly that bug
+and would have failed on the first real run; the stub test found it immediately.
+
+Run it before pushing a change to any `.nf` file.
 
 ## Preprocessing once, and reusing it
 
@@ -232,8 +246,7 @@ modules/preprocess.nf          fastp + the manifest, shared by every pipeline
 modules/reads.nf               reuse-or-preprocess, shared by every pipeline
 <pipeline>/<pipeline>.nf       one pipeline each, resources declared per process
 <pipeline>/README.md           that pipeline's environment, database and examples
-environments/*_env.yml         minimal conda specs
-environments/*.yml             exact conda exports
+environments/metagenomics.yml  one conda environment for all of them, Nextflow included
 run_nextflow_slurm.sh          launches the Nextflow head job on SLURM
 nextflow.config                generic SLURM + conda settings
 ```

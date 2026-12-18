@@ -10,7 +10,7 @@ tables per taxonomic level, and a MultiQC summary.
 
 ## Environment
 
-    conda env create -n metagenomics -f ../environments/metagenomics_env.yml
+    conda env create -n metagenomics -f ../environments/metagenomics.yml
 
 Pass it with `--conda_env=$(conda info --base)/envs/metagenomics`.
 

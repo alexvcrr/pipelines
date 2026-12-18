@@ -98,7 +98,7 @@ process megahit {
     publishDir "${params.data_dir}/assembled"
 
     input:
-    tuple val(id), path(reads), path(json), path(report)
+    tuple val(id), path(reads)
 
     output:
     tuple val(id), path("contigs/${id}.contigs.fa")
@@ -122,6 +122,11 @@ process megahit {
                 --min-contig-len ${params.contig_length} --out-prefix ${id} ${params.megahit_extra}
         sed -i -e "s/^>/>${id}_/" contigs/${id}.contigs.fa
         """
+    stub:
+    """
+    mkdir -p contigs
+    touch contigs/${id}.contigs.fa
+    """
 }
 
 process find_genes {
@@ -137,6 +142,7 @@ process find_genes {
     output:
     tuple val(id), path("${id}.ffn"), path("${id}.faa")
 
+    script:
     """
     if grep -q ">" ${assembly}; then
         prodigal -p meta -i ${assembly} -o ${id}.gff -d ${id}.ffn -a ${id}.faa
@@ -144,6 +150,10 @@ process find_genes {
         touch ${id}.faa
         touch ${id}.ffn
     fi
+    """
+    stub:
+    """
+    touch ${id}.ffn ${id}.faa
     """
 }
 
@@ -170,6 +180,10 @@ process cluster_proteins {
     rm -rf proteins_all_seqs.fna tmp
     mv proteins_rep_seq.fasta proteins.faa
     """
+    stub:
+    """
+    touch proteins.faa proteins_cluster.tsv
+    """
 }
 
 process filter_transcripts {
@@ -185,6 +199,7 @@ process filter_transcripts {
     output:
     path("transcripts.fna.gz")
 
+    script:
     """
     #!/usr/bin/env python
 
@@ -206,6 +221,10 @@ process filter_transcripts {
                 print(f"Processed {i} proteins.")
     os.system("rm merged.fna")
     """
+    stub:
+    """
+    touch transcripts.fna.gz
+    """
 }
 
 process map_and_count {
@@ -215,7 +234,7 @@ process map_and_count {
     time   { 4.h  * task.attempt }
 
     input:
-    tuple val(id), path(reads), path(json), path(html), path(genes), path(proteins)
+    tuple val(id), path(reads), path(genes), path(proteins)
 
     output:
     path("${id}.sf")
@@ -235,6 +254,10 @@ process map_and_count {
             mv ${id}/quant.sf ${id}.sf || touch ${id}.sf
         rm -rf ${id}_index
         """
+    stub:
+    """
+    touch ${id}.sf
+    """
 }
 
 process merge_counts {
@@ -249,6 +272,7 @@ process merge_counts {
     output:
     path("gene_counts.csv.gz")
 
+    script:
     """
     #!/usr/bin/env python
 
@@ -277,6 +301,10 @@ process merge_counts {
             counts.to_csv(gzf, header=(nread==1),
                           index=False)
     """
+    stub:
+    """
+    touch gene_counts.csv.gz
+    """
 }
 
 process cluster_counts {
@@ -292,6 +320,7 @@ process cluster_counts {
     output:
     path("cluster_counts.csv.gz")
 
+    script:
     """
     #!/usr/bin/env python
 
@@ -313,6 +342,10 @@ process cluster_counts {
     collapsed = counts.groupby(["sample_id", "cluster"]).agg({"tpm": "sum", "reads": "sum"}).reset_index()
     collapsed.to_csv("cluster_counts.csv.gz", index=False)
     """
+    stub:
+    """
+    touch cluster_counts.csv.gz
+    """
 }
 
 process annotate {
@@ -332,12 +365,17 @@ process annotate {
     output:
     path("${proteins.baseName}.emapper.annotations")
 
+    script:
     """
     TMP=\$(mktemp -d -t eggnog_results_XXXXXXXXXX)
     emapper.py -i ${proteins} --output ${proteins.baseName} -m diamond \
         --data_dir ${params.eggnog_refs} --scratch_dir \$TMP --temp_dir /tmp \
         --cpu ${task.cpus} ${params.eggnog_extra}
     rm -rf \$TMP
+    """
+    stub:
+    """
+    touch ${proteins.baseName}.emapper.annotations
     """
 }
 
@@ -355,6 +393,7 @@ process merge_annotations {
 
     // Keep the leading comment block and the #query column header from the first chunk,
     // then append only the data rows from every chunk (dropping the per-chunk ## footers).
+    script:
     """
     files=(\$(ls -1 *.emapper.annotations | sort -V))
     awk '/^#query/ {print; exit} {print}' "\${files[0]}" > merged.tmp
@@ -362,6 +401,10 @@ process merge_annotations {
         grep -v '^#' "\$f" >> merged.tmp || true
     done
     mv merged.tmp proteins.emapper.annotations
+    """
+    stub:
+    """
+    touch proteins.emapper.annotations
     """
 }
 

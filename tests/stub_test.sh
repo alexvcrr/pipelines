@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Stub-run every pipeline: builds the whole DAG, binds every channel, and checks that each process
+# produces the files it declares -- without running a single real tool, database or conda environment.
+#
+# This is the test that catches wiring bugs. `nextflow inspect` only resolves container directives and
+# never enters the workflow block; `-preview` resolves the DAG but does not bind process inputs, so it
+# cannot see an input declared as a 4-tuple being handed a 2-tuple. A stub run fails on exactly that.
+#
+#   bash tests/stub_test.sh            # all pipelines
+#   bash tests/stub_test.sh kraken     # just one
+#
+# Takes a few seconds per pipeline. Activate any of the environments in environments/ first -- they all
+# contain Nextflow -- and nothing else is needed: a stub run touches no tool and no database.
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+REPO="$PWD"
+PIPELINES=("${@:-preprocess kraken gene_quant cayman metaphlan}")
+read -r -a PIPELINES <<< "${PIPELINES[*]}"
+
+WORK="$(mktemp -d -t nf_stub_XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+
+# Two fake paired-end samples. Contents are never read: -stub-run replaces every script.
+mkdir -p "$WORK/fastq"
+for s in A B; do for r in 1 2; do printf '' | gzip > "$WORK/fastq/sample${s}_R${r}.fastq.gz"; done; done
+: > "$WORK/substrate_map.csv"
+
+fail=0
+
+# Helper scripts are invisible to a stub run: every process that calls one also has a stub block, so a
+# script that cannot be found fails only on a real run, with exit 127, after the expensive step already
+# succeeded. Check the paths resolve. (Nextflow only puts bin/ on PATH beside the MAIN script, which here
+# is <pipeline>/<pipeline>.nf -- so these are addressed through moduleDir instead.)
+printf '%-12s ' "helpers"
+missing=""
+while read -r ref; do
+    # turn ${moduleDir}/../bin/foo into an actual path, given moduleDir is modules/
+    f="${ref#\$\{moduleDir\}/../}"
+    [[ -x "$REPO/$f" ]] || missing+=" $f"
+done < <(grep -ohE '\$\{moduleDir\}/\.\./bin/[A-Za-z0-9_.-]+' modules/*.nf | sort -u)
+while read -r ref; do
+    f="${ref#\$\{projectDir\}/}"
+    for p in "${PIPELINES[@]}"; do
+        [[ -f "$REPO/$p/$f" ]] && continue 2
+    done
+    missing+=" $f"
+done < <(grep -ohE '\$\{projectDir\}/[A-Za-z0-9_./-]+\.(py|sh)' ./*/*.nf | sort -u)
+if [[ -n "$missing" ]]; then
+    echo "FAIL (not found or not executable:$missing)"
+    fail=1
+else
+    echo "ok"
+fi
+
+for p in "${PIPELINES[@]}"; do
+    printf '%-12s ' "$p"
+    d="$WORK/$p"
+    mkdir -p "$d"
+    cp -r "$WORK/fastq" "$d/fastq"
+
+    # Database paths are placeholders: a stub never opens them.
+    log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -stub-run \
+            --data_dir="$d" \
+            --kraken2_db=/dev/null --eggnog_refs=/dev/null --mpa_db=/dev/null \
+            --substrate_map="$WORK/substrate_map.csv" 2>&1)
+
+    if grep -qE 'ERROR|Caused by' <<< "$log"; then
+        echo "FAIL"
+        grep -E 'ERROR ~|Caused by' -A3 <<< "$log" | sed 's/^/    /' | head -8
+        fail=1
+    else
+        echo "ok"
+    fi
+done
+
+# The point of the shared module: a pipeline must reuse reads another one made, with no flags.
+printf '%-12s ' "reuse"
+d="$WORK/reuse"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
+pre=$(cd "$d" && nextflow run "$REPO/preprocess/preprocess.nf" -stub-run --data_dir="$d" 2>&1)
+if [[ ! -f "$d/preprocessed/preprocess_manifest.json" ]]; then
+    echo "FAIL (preprocess.nf wrote no manifest)"
+    fail=1
+else
+    reuse=$(cd "$d" && nextflow run "$REPO/metaphlan/metaphlan.nf" -stub-run --data_dir="$d" \
+              --mpa_db=/dev/null 2>&1)
+    if grep -qE 'ERROR|Caused by' <<< "$reuse"; then
+        echo "FAIL (reuse path)"
+        grep -E 'ERROR ~|Caused by' -A3 <<< "$reuse" | sed 's/^/    /' | head -8
+        fail=1
+    elif grep -q 'CHECK_PREPROCESSING' <<< "$reuse"; then
+        echo "ok (manifest written, then reused and checked)"
+    else
+        echo "FAIL (manifest present but the reuse branch was not taken)"
+        fail=1
+    fi
+fi
+
+# The stub runs above use the local executor, so they never evaluate the slurm profile -- which is where
+# undeclared params hide. Config is evaluated before the pipeline script, so a params.x that the config
+# reads but nothing declares is an "Unknown config attribute" error that kills the run at launch. This
+# resolves the profile without submitting anything, and is the only check that sees those.
+echo
+for p in "${PIPELINES[@]}"; do
+    printf '%-12s ' "$p (slurm cfg)"
+    d="$WORK/cfg_$p"; mkdir -p "$d/fastq"; cp "$WORK/fastq/"*.gz "$d/fastq/"
+    log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -preview -profile slurm --data_dir="$d" 2>&1)
+    if grep -qE 'Unknown config attribute|ERROR' <<< "$log"; then
+        echo "FAIL"
+        grep -E 'ERROR ~|Unknown config' <<< "$log" | sed 's/^/    /' | head -3
+        fail=1
+    else
+        echo "ok"
+    fi
+done
+
+echo
+[[ $fail -eq 0 ]] && echo "stub test: all pipelines ok" || echo "stub test: FAILURES above"
+exit $fail

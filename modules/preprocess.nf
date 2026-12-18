@@ -45,6 +45,13 @@ process preprocess {
             -3 -M ${params.quality_threshold} -r -w ${task.cpus} \
             --max_len1 ${params.read_length} --max_len2 ${params.read_length}
         """
+    stub:
+    def mates = params.single_end ? "1" : "1 2"
+    """
+    for i in ${mates}; do printf '' | gzip > ${id}_filtered_R\${i}.fastq.gz; done
+    echo '{}' > ${id}_fastp.json
+    touch ${id}.html
+    """
 }
 
 // Write the record that makes reuse decidable. One file per preprocessing run, next to the reads.
@@ -63,33 +70,11 @@ process preprocess_manifest {
 
     script:
     """
-    #!/usr/bin/env bash
-    set -euo pipefail
-    fastp_version=\$(fastp --version 2>&1 | head -n 1 | tr -d '\\n')
-    samples=\$(ls -1 *_fastp.json 2>/dev/null | sed 's/_fastp.json\$//' | sort | paste -sd, -)
-    n=\$(ls -1 *_fastp.json 2>/dev/null | wc -l)
-    cat > preprocess_manifest.json <<JSON
-    {
-      "tool": "fastp",
-      "tool_version": "\${fastp_version}",
-      "written_by": "${pipeline_name}",
-      "written_at": "\$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-      "nextflow_version": "${nextflow.version}",
-      "n_samples": \${n},
-      "samples": "\${samples}",
-      "params": {
-        "single_end": ${params.single_end},
-        "trim_front": ${params.trim_front},
-        "trim_front2": ${params.trim_front2},
-        "detect_adapter_for_pe": ${params.detect_adapter_for_pe},
-        "min_length": ${params.min_length},
-        "quality_threshold": ${params.quality_threshold},
-        "read_length": ${params.read_length}
-      },
-      "not_performed": ["host_depletion", "deduplication"]
-    }
-JSON
-    python3 -c "import json,sys; json.load(open('preprocess_manifest.json'))"   # fail now, not downstream
+    ${moduleDir}/../bin/write_preprocess_manifest.sh \\
+        "${pipeline_name}" "${nextflow.version}" \\
+        ${params.single_end} ${params.trim_front} ${params.trim_front2} \\
+        ${params.detect_adapter_for_pe} ${params.min_length} \\
+        ${params.quality_threshold} ${params.read_length}
     """
 
     stub:
