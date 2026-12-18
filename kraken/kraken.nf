@@ -187,9 +187,13 @@ process merge_taxonomy {
     })
 
     def str_to_taxa(taxon):
-        taxon = taxon.split("|")
-        taxa = pd.Series({ranks[t.split("_", 1)[0]]: t.split("_", 1)[1] for t in taxon})
-        return taxa
+        # Labels are "<rank letter>__<name>", e.g. g__Bacteroides. Partition on the double underscore:
+        # splitting on a single one leaves the name as "_Bacteroides".
+        taxa = {}
+        for t in taxon.split("|"):
+            rank, _, name = t.partition("__")
+            taxa[ranks[rank]] = name
+        return pd.Series(taxa)
 
     read = []
     lev = "${lev}"
