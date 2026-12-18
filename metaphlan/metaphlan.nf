@@ -27,6 +27,13 @@ params.requires_performed = ""
 params.trim_front = 5
 params.trim_front2 = 5
 params.detect_adapter_for_pe = true
+// Host removal, part of the shared preprocessing (modules/preprocess.nf). host_index must match too.
+params.host_index = ""                 // REQUIRED: bowtie2 index prefix of the host genome, or "none"
+params.host_index_sha256 = ""          // optional pin: digest of the index files, as the manifest records it
+params.host_bowtie2_opts = "--very-sensitive-local"  // best all-round in Forbes et al. 2025, PMID 41197619
+params.publish_host_reads = true       // keep host reads in <data_dir>/preprocessed/host
+params.min_microbial_fragments = 1000000  // flag (not drop) samples with fewer microbial pairs (lab SOP)
+params.flag_host_fraction = 0.9        // flag (not drop) samples above this host fraction (lab SOP)
 params.min_length = 50
 params.quality_threshold = 20
 params.read_length = 150
@@ -57,6 +64,9 @@ def helpMessage() {
     Reference DBs:
       --mpa_db [str]                Folder containing the MetaPhlAN bowtie2 database.
       --mpa_index [str]             MetaPhlAN index name.
+
+    Host removal:
+      --host_index [str]            REQUIRED. bowtie2 index prefix of the host genome, or "none".
 
     Quality filter:
       --trim_front [str]            How many bases to trim from the 5' end of each read.

@@ -50,15 +50,18 @@ it on fast local or parallel storage; on a slow network mount this step dominate
 
 ## Run
 
+`--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
+[Host reads](../README.md#host-reads).
+
     nextflow run kraken/kraken.nf \\
-        --data_dir=/path/to/study \\
+        --data_dir=/path/to/study --host_index=$HOST \\
         --kraken2_db=/path/to/kraken2_db_uhgg_v2.0.1 \\
         --conda_env=$(conda info --base)/envs/metagenomics
 
 On SLURM:
 
     sbatch -p <queue> run_nextflow_slurm.sh -s kraken/kraken.nf -e $ENV -q <queue> \\
-           -- --data_dir=/path/to/study --kraken2_db=/path/to/kraken2_db_uhgg_v2.0.1 --max_jobs=4
+           -- --data_dir=/path/to/study --host_index=$HOST --kraken2_db=/path/to/kraken2_db_uhgg_v2.0.1 --max_jobs=4
 
 ## Reusing preprocessed reads
 

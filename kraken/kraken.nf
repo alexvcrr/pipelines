@@ -49,6 +49,13 @@ params.read_length = 150
 // not comparable with earlier runs of it. That is the point of changing it, but it is not free.
 params.trim_front2 = 5
 params.detect_adapter_for_pe = true
+// Host removal, part of the shared preprocessing (modules/preprocess.nf). host_index must match too.
+params.host_index = ""                 // REQUIRED: bowtie2 index prefix of the host genome, or "none"
+params.host_index_sha256 = ""          // optional pin: digest of the index files, as the manifest records it
+params.host_bowtie2_opts = "--very-sensitive-local"  // best all-round in Forbes et al. 2025, PMID 41197619
+params.publish_host_reads = true       // keep host reads in <data_dir>/preprocessed/host
+params.min_microbial_fragments = 1000000  // flag (not drop) samples with fewer microbial pairs (lab SOP)
+params.flag_host_fraction = 0.9        // flag (not drop) samples above this host fraction (lab SOP)
 params.force_preprocess = false
 
 // ---- Kraken2 / Bracken --------------------------------------------------------------------------
@@ -78,7 +85,8 @@ if (params.help) {
       --confidence [double]       Kraken2 confidence threshold. Default 0.3.
       --threshold [int]           Bracken read threshold. Default 10.
       --ranks [str]               Levels to summarise. Default "D,P,G,S".
-    Preprocessing (fastp):
+    Preprocessing (fastp, then host removal):
+      --host_index [str]          REQUIRED. bowtie2 index prefix of the host genome, or "none".
       --trim_front, --min_length, --quality_threshold, --read_length
     """.stripIndent()
     exit 0
@@ -95,7 +103,8 @@ process kraken {
     // Check with: du -sh <kraken2_db>/hash.k2d
     memory { 100.GB * task.attempt }
     time   { 6.h    * task.attempt }
-    publishDir "${params.data_dir}/kraken2"
+    // mode is explicit: Nextflow's default is a symlink into work/, which cleaning work/ would break
+    publishDir "${params.data_dir}/kraken2", mode: params.publish_mode
 
     input:
     tuple val(id), path(reads)

@@ -47,14 +47,17 @@ libraries takes roughly a day. Set `--max_jobs` accordingly rather than discover
 
 ## Run
 
+`--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
+[Host reads](../README.md#host-reads).
+
     nextflow run cayman/cayman.nf \\
-        --data_dir=/path/to/study --conda_env=$(conda info --base)/envs/metagenomics
+        --data_dir=/path/to/study --host_index=$HOST --conda_env=$(conda info --base)/envs/metagenomics
 
 On SLURM, with a smaller job limit because of the memory:
 
     ENV=$(conda info --base)/envs/metagenomics
     sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $ENV -q <queue> \\
-           -- --data_dir=/path/to/study --max_jobs=6
+           -- --data_dir=/path/to/study --host_index=$HOST --max_jobs=6
 
 ## Reusing preprocessed reads
 

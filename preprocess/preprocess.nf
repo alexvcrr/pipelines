@@ -43,6 +43,13 @@ params.read_length = 150
 // not comparable with earlier runs of it. That is the point of changing it, but it is not free.
 params.trim_front2 = 5
 params.detect_adapter_for_pe = true
+// Host removal (modules/preprocess.nf). host_index is recorded in the manifest and compared on reuse.
+params.host_index = ""                 // REQUIRED: bowtie2 index prefix of the host genome, or "none"
+params.host_index_sha256 = ""          // optional pin: digest of the index files, as the manifest records it
+params.host_bowtie2_opts = "--very-sensitive-local"  // best all-round in Forbes et al. 2025, PMID 41197619
+params.publish_host_reads = true       // keep host reads in <data_dir>/preprocessed/host
+params.min_microbial_fragments = 1000000  // flag (not drop) samples with fewer microbial pairs (lab SOP)
+params.flag_host_fraction = 0.9        // flag (not drop) samples above this host fraction (lab SOP)
 
 // Present so the shared module can be included unchanged; not meaningful for this pipeline.
 params.preprocessed_dir = ""
@@ -64,31 +71,28 @@ if (params.help) {
       --min_length [int]          Minimum accepted read length. Default 50.
       --quality_threshold [int]   Smallest acceptable average quality. Default 20.
       --read_length [int]         Reads are truncated to this length. Default 150.
+      --host_index [str]          REQUIRED. bowtie2 index prefix of the host genome, or "none".
+      --host_index_sha256 [str]   Optional pin on the index files' digest.
+      --publish_host_reads [bool] Write the host reads too. Default true.
 
     What it writes to <data_dir>/preprocessed:
-      <id>_filtered_R{1,2}.fastq.gz   the reads
+      <id>_filtered_R{1,2}.fastq.gz   the reads (host-free unless --host_index=none)
       <id>_fastp.json / .html         per-sample fastp reports
-      preprocess_manifest.json        tool, version and parameters -- what makes reuse decidable
+      host/<id>_host_R{1,2}.fastq.gz  the host reads, separated rather than discarded
+      host/<id>_host_stats.tsv        per-sample host / microbial counts
+      host/<id>_host_seqs.tsv         host reads per host sequence (e.g. mitochondrial vs nuclear)
+      host_summary.tsv                host fraction and host:microbial ratio for every sample
+      preprocess_manifest.json        tool, version, parameters and host index -- what makes reuse decidable
 
-    Note what this does NOT do: host depletion and deduplication. The manifest says so, and a pipeline
-    that needs either will refuse to reuse these reads (--requires_performed).
+    Not done: deduplication. The manifest says so.
     """.stripIndent()
     exit 0
 }
 
-include { preprocess; preprocess_manifest } from '../modules/preprocess'
+// The same reads-making path every other pipeline uses (force_preprocess is true here), so fastp, host
+// separation and the manifest cannot differ between running this and letting a pipeline do it.
+include { GET_READS } from '../modules/reads'
 
 workflow {
-    raw = params.single_end
-        ? Channel.fromPath("${params.data_dir}/${params.raw_data}/*.fastq.gz", checkIfExists: true)
-              .map { f -> tuple(f.baseName.split("\\.fastq")[0], [f]) }
-        : Channel.fromFilePairs([
-              "${params.data_dir}/${params.raw_data}/*_R{1,2}_001.fastq.gz",
-              "${params.data_dir}/${params.raw_data}/*_{1,2}.fastq.gz",
-              "${params.data_dir}/${params.raw_data}/*_R{1,2}.fastq.gz"
-          ]).ifEmpty { error "Cannot find any read files in ${params.data_dir}/${params.raw_data}!" }
-
-    pp = preprocess(raw)
-    fastp_json = pp.map { id, reads, json, html -> json }.collect()
-    preprocess_manifest(fastp_json, "preprocess.nf")
+    GET_READS("preprocess.nf")
 }

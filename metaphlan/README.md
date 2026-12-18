@@ -28,8 +28,11 @@ comparable.
 
 ## Run
 
+`--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
+[Host reads](../README.md#host-reads).
+
     nextflow run metaphlan/metaphlan.nf \\
-        --data_dir=/path/to/study \\
+        --data_dir=/path/to/study --host_index=$HOST \\
         --mpa_db=/path/to/mpa_db --mpa_index=mpa_vJun23_CHOCOPhlAnSGB_202403 \\
         --conda_env=$(conda info --base)/envs/metagenomics
 

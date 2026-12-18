@@ -12,13 +12,17 @@
 // (0.24.0, 0.24.1, 1.4.0), and trimming parameters change what reaches a classifier or an assembler.
 // The compatibility rule lives in exactly one place, bin/check_preprocessing.py, so it cannot drift.
 
-include { preprocess; preprocess_manifest } from './preprocess'
+include { preprocess; preprocess_manifest; host_index_digest; host_deplete; host_summary;
+          hostIndexName; hostDepletion } from './preprocess'
 
 workflow GET_READS {
     take:
     pipeline_name            // recorded in the manifest, so you can see which pipeline made the reads
 
     main:
+    // Fails at launch if --host_index was not given (see modules/preprocess.nf).
+    hostIndexName()
+
     // Default location is where preprocess.nf publishes, so the pipelines find each other's output with
     // no flags at all. --preprocessed_dir overrides it; --force_preprocess ignores whatever is there.
     def dir = params.preprocessed_dir ?: "${params.data_dir}/preprocessed"
@@ -45,6 +49,7 @@ workflow GET_READS {
         // combine() with the single check output makes every sample wait for the check to pass.
         out_reads = reads_only.combine(check).map { id, fq, _checked -> tuple(id, fq) }
         out_json  = Channel.fromPath("${dir}/*_fastp.json").collect().ifEmpty([])
+        out_host  = Channel.fromPath("${dir}/host/*_host_stats.tsv").collect().ifEmpty([])
         out_manifest = Channel.fromPath("${dir}/preprocess_manifest.json")
     } else {
         log.info "GET_READS: no usable preprocessed reads in ${dir}; preprocessing the raw FASTQs"
@@ -66,14 +71,32 @@ workflow GET_READS {
 
         pp = preprocess(raw)
         // A single output file arrives as a plain Path, not a list; wrap it so `reads` is always a list.
-        out_reads = pp.map { id, fq, json, html -> tuple(id, fq instanceof List ? fq : [fq]) }
-        out_json  = pp.map { id, fq, json, html -> json }.collect()
-        out_manifest = preprocess_manifest(out_json, pipeline_name)
+        trimmed  = pp.map { id, fq, json, html -> tuple(id, fq instanceof List ? fq : [fq]) }
+        out_json = pp.map { id, fq, json, html -> json }.collect()
+
+        if (hostDepletion()) {
+            log.info "GET_READS: separating host reads with the index ${params.host_index}"
+            index  = Channel.fromPath("${params.host_index}.*bt2*", checkIfExists: true).collect()
+            digest = host_index_digest(index)
+            hd = host_deplete(trimmed, index)
+            out_reads = hd.reads.map { id, fq -> tuple(id, fq instanceof List ? fq : [fq]) }
+            out_host  = hd.stats.collect()
+            host_summary(out_host, out_json)
+            done = out_host
+        } else {
+            log.info "GET_READS: --host_index=none; host reads are NOT removed"
+            out_reads = trimmed
+            out_host  = Channel.value([])
+            digest    = Channel.value("none")
+            done      = out_json
+        }
+        out_manifest = preprocess_manifest(out_json, done, digest, pipeline_name)
     }
 
     emit:
     reads = out_reads
     fastp_json = out_json
+    host_stats = out_host        // per-sample <id>_host_stats.tsv; empty when host reads were kept
     manifest = out_manifest
 }
 
@@ -103,8 +126,9 @@ process CHECK_PREPROCESSING {
     ${moduleDir}/../bin/check_preprocessing.py --manifest ${manifest} ${waive} ${require} \
         --json-out used_preprocessing.json \
         --expect single_end=${params.single_end} trim_front=${params.trim_front} \
+                 trim_front2=${params.trim_front2} detect_adapter_for_pe=${params.detect_adapter_for_pe} \
                  min_length=${params.min_length} quality_threshold=${params.quality_threshold} \
-                 read_length=${params.read_length}
+                 read_length=${params.read_length} host_index=${hostIndexName()}
     """
 
     stub:

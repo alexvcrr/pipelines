@@ -44,6 +44,13 @@ params.read_length = 150
 // not comparable with earlier runs of it. That is the point of changing it, but it is not free.
 params.trim_front2 = 5
 params.detect_adapter_for_pe = true
+// Host removal, part of the shared preprocessing (modules/preprocess.nf). host_index must match too.
+params.host_index = ""                 // REQUIRED: bowtie2 index prefix of the host genome, or "none"
+params.host_index_sha256 = ""          // optional pin: digest of the index files, as the manifest records it
+params.host_bowtie2_opts = "--very-sensitive-local"  // best all-round in Forbes et al. 2025, PMID 41197619
+params.publish_host_reads = true       // keep host reads in <data_dir>/preprocessed/host
+params.min_microbial_fragments = 1000000  // flag (not drop) samples with fewer microbial pairs (lab SOP)
+params.flag_host_fraction = 0.9        // flag (not drop) samples above this host fraction (lab SOP)
 params.force_preprocess = false
 
 // ---- assembly, clustering, annotation ------------------------------------------------------------
@@ -79,7 +86,8 @@ if (params.help) {
       --megahit_scratch [bool]    Assemble on node-local disk. Needs free space in the node TMPDIR.
       --megahit_extra [str]       Extra MEGAHIT arguments. Can change the assembly.
       --eggnog_extra [str]        Extra emapper.py arguments. Default "--dbmem".
-    Preprocessing (fastp):
+    Preprocessing (fastp, then host removal):
+      --host_index [str]          REQUIRED. bowtie2 index prefix of the host genome, or "none".
       --trim_front, --min_length, --quality_threshold, --read_length
     """.stripIndent()
     exit 0
@@ -95,7 +103,8 @@ process megahit {
     time   { 24.h  * task.attempt }
     // optional: run on node-local disk (MEGAHIT writes a lot of temporary files)
     scratch params.megahit_scratch
-    publishDir "${params.data_dir}/assembled"
+    // mode is explicit: Nextflow's default is a symlink into work/, which cleaning work/ would break
+    publishDir "${params.data_dir}/assembled", mode: params.publish_mode
 
     input:
     tuple val(id), path(reads)
@@ -134,7 +143,7 @@ process find_genes {
     cpus 1
     memory { 4.GB * task.attempt }
     time   { 4.h  * task.attempt }
-    publishDir "${params.data_dir}/genes"
+    publishDir "${params.data_dir}/genes", mode: params.publish_mode
 
     input:
     tuple val(id), path(assembly)
@@ -240,20 +249,23 @@ process map_and_count {
     path("${id}.sf")
 
     script:
-    if (params.single_end)
-        """
-        salmon index -p ${task.cpus} -t ${genes} -i ${id}_index || touch ${id}_index
-        salmon quant --meta -p ${task.cpus} -l A -i ${id}_index -r ${reads} -o ${id} &&
-            mv ${id}/quant.sf ${id}.sf || touch ${id}.sf
+    // A salmon failure fails the task. It used to be masked with `|| touch`, which turned any error into
+    // an empty quantification that merge_counts then skipped: the sample vanished from gene_counts with
+    // the run reporting success. The one legitimate empty case -- an assembly with no predicted genes --
+    // is handled explicitly, with a warning and a header-only table.
+    def reads_in = params.single_end ? "-r ${reads}" : "-1 ${reads[0]} -2 ${reads[1]}"
+    """
+    set -euo pipefail
+    if [ -s ${genes} ]; then
+        salmon index -p ${task.cpus} -t ${genes} -i ${id}_index
+        salmon quant --meta -p ${task.cpus} -l A -i ${id}_index ${reads_in} -o ${id}
+        mv ${id}/quant.sf ${id}.sf
         rm -rf ${id}_index
-        """
     else
-        """
-        salmon index -p ${task.cpus} -t ${genes} -i ${id}_index || touch ${id}_index
-        salmon quant --meta -p ${task.cpus} -l A -i ${id}_index -1 ${reads[0]} -2 ${reads[1]} -o ${id} &&
-            mv ${id}/quant.sf ${id}.sf || touch ${id}.sf
-        rm -rf ${id}_index
-        """
+        echo "WARNING: ${id} has no predicted genes (empty assembly); writing an empty quantification" >&2
+        printf 'Name\\tLength\\tEffectiveLength\\tTPM\\tNumReads\\n' > ${id}.sf
+    fi
+    """
     stub:
     """
     touch ${id}.sf
@@ -287,11 +299,12 @@ process merge_counts {
     with gzip.open("gene_counts.csv.gz", "ab") as gzf:
         for p in paths:
             sample = path.splitext(path.basename(p))[0]
-            print("Processing sample {sample}...")
-            try:
-                counts = pd.read_csv(p, sep="\t").query("NumReads > 0.1")
-            except Exception:
-                continue
+            print(f"Processing sample {sample}...")
+            # No try/except: an unreadable quantification is an error, not a sample to skip silently.
+            # A sample with no genes arrives as a header-only table and contributes no rows.
+            counts = pd.read_csv(p, sep="\t").query("NumReads > 0.1")
+            if counts.empty:
+                print(f"WARNING: sample {sample} has no quantified genes")
             nread += 1
 
             counts.columns = [

@@ -35,6 +35,13 @@ params.pipeline_outdir = "cayman"
 params.trim_front = 5
 params.trim_front2 = 5
 params.detect_adapter_for_pe = true
+// Host removal, part of the shared preprocessing (modules/preprocess.nf). host_index must match too.
+params.host_index = ""                 // REQUIRED: bowtie2 index prefix of the host genome, or "none"
+params.host_index_sha256 = ""          // optional pin: digest of the index files, as the manifest records it
+params.host_bowtie2_opts = "--very-sensitive-local"  // best all-round in Forbes et al. 2025, PMID 41197619
+params.publish_host_reads = true       // keep host reads in <data_dir>/preprocessed/host
+params.min_microbial_fragments = 1000000  // flag (not drop) samples with fewer microbial pairs (lab SOP)
+params.flag_host_fraction = 0.9        // flag (not drop) samples above this host fraction (lab SOP)
 params.min_length = 50
 params.quality_threshold = 20
 params.read_length = 150
@@ -88,7 +95,8 @@ if (params.help) {
       --substrate_map [str]       CAZy-family to substrate map (TSV). Omit to skip units.
       --richness_rpkm [num]       RPKM at or above which a family counts as present. Default 1.
       --pcoa_axes [int]           Number of PCoA axes to write. Default 10.
-    Preprocessing (fastp), compared against the manifest when reusing reads:
+    Preprocessing (fastp, then host removal), compared against the manifest when reusing reads:
+      --host_index [str]          REQUIRED. bowtie2 index prefix of the host genome, or "none".
       --trim_front, --trim_front2, --detect_adapter_for_pe, --min_length,
       --quality_threshold, --read_length
     """.stripIndent()
@@ -207,6 +215,7 @@ process CAYMAN_MERGE {
     input:
     path profiles, stageAs: 'in/*'
     path fastp_jsons, stageAs: 'in/*'
+    path host_stats, stageAs: 'in/*'      // empty when host reads were kept (--host_index=none)
 
     output:
     path 'cayman_rpkm.tsv', emit: rpkm
@@ -289,7 +298,8 @@ workflow {
     // CAYMAN_MERGE also builds the per-sample QC table (reads after filtering), which it reads from the
     // fastp JSONs. Those now come from the preprocessing step rather than from CAYMAN_PROFILE.
     CAYMAN_MERGE(CAYMAN_PROFILE.out.profile.map { id, cazy -> cazy }.collect(),
-                 GET_READS.out.fastp_json)
+                 GET_READS.out.fastp_json,
+                 GET_READS.out.host_stats)
     // Per-substrate units need the CAZy-family -> substrate map; without it the RPKM tables are still
     // produced and only this last step is skipped, rather than the run failing at the end.
     if (params.substrate_map) {

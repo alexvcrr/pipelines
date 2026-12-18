@@ -25,7 +25,7 @@ run() {  # run in a clean dir with the given sample names
     WORK=$(mktemp -d -t manifest_XXXXXX)
     cd "$WORK"
     for s in "$@"; do : > "${s}_fastp.json"; done
-    "$SCRIPT" test.nf 24.10.6 false 5 5 true 50 20 150 >/dev/null
+    "$SCRIPT" test.nf 24.10.6 false 5 5 true 50 20 150 "${HOST_IDX:-none}" "${HOST_SHA:-none}" "${HOST_OPTS:-}" >/dev/null
 }
 
 # A single sample must still be a list. This is the case that was wrong: a comma-joined string
@@ -51,6 +51,17 @@ check "params round-trip"         'False|5|5|True|50|20|150' \
 import json; p=json.load(open("preprocess_manifest.json"))["params"]
 print("|".join(str(p[k]) for k in ("single_end","trim_front","trim_front2","detect_adapter_for_pe","min_length","quality_threshold","read_length")))')"
 check "records what it did not do" '["host_depletion", "deduplication"]' \
+      "$(python3 -c 'import json;print(json.dumps(json.load(open("preprocess_manifest.json"))["not_performed"]))')"
+check "host_index none recorded"  'none|None' \
+      "$(python3 -c 'import json;d=json.load(open("preprocess_manifest.json"));print(d["params"]["host_index"], d["host_depletion"], sep="|")')"
+rm -rf "$WORK"
+
+# With host removal: the index, its digest and the options are recorded, and host_depletion is no longer
+# listed as not performed.
+HOST_IDX=human_ref HOST_SHA=abc123 HOST_OPTS="--very-sensitive-local" run s1
+check "host index recorded"       'human_ref|human_ref|abc123|--very-sensitive-local' \
+      "$(python3 -c 'import json;d=json.load(open("preprocess_manifest.json"));h=d["host_depletion"];print(d["params"]["host_index"],h["index"],h["index_sha256"],h["options"],sep="|")')"
+check "host removal not listed as skipped" '["deduplication"]' \
       "$(python3 -c 'import json;print(json.dumps(json.load(open("preprocess_manifest.json"))["not_performed"]))')"
 rm -rf "$WORK"
 

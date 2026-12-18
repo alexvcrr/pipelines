@@ -1,15 +1,16 @@
 #!/usr/bin/env python
 """Merge per-sample Cayman profiles into sample x CAZy-label tables and a per-sample QC table.
 
-Called by CAYMAN_MERGE (workflow/modules/local/cayman.nf). Inputs in --indir: <sample_id>.cazy.txt.gz from
-`cayman profile` and <sample_id>_fastp.json.
+Called by CAYMAN_MERGE (cayman/cayman.nf). Inputs in --indir: <sample_id>.cazy.txt.gz from
+`cayman profile`, <sample_id>_fastp.json and, when host reads were removed, <sample_id>_host_stats.tsv.
 
 Outputs (--outdir):
   cayman_rpkm.tsv   sample_id x CAZy label, combined_rpkm (unique + share of multi-mappers; the unit the Cayman
                     paper uses)
   cayman_raw.tsv    sample_id x CAZy label, combined_raw read counts
-  cayman_qc.tsv     per sample: reads before/after fastp, fastp retention, reads aligned, reads passing the
-                    identity/length filters (the RPKM denominator), pass rate, labels detected, total CAZyme RPKM.
+  cayman_qc.tsv     per sample: reads before/after fastp, fastp retention, host reads removed, reads into
+                    Cayman, reads aligned, reads passing the identity/length filters (the RPKM denominator),
+                    pass rate (passing / into Cayman), labels detected, total CAZyme RPKM.
                     Has a sample_id column so QC_GATES can use it.
 All read counts are single reads (each mate counts once), as in fastp and Cayman.
 """
@@ -48,7 +49,18 @@ def main():
             row["reads_before_fastp"] = fp["before_filtering"]["total_reads"]
             row["reads_after_fastp"] = fp["after_filtering"]["total_reads"]
             row["fastp_retention"] = row["reads_after_fastp"] / row["reads_before_fastp"]
-            row["pass_rate"] = row["reads_passing_filters"] / row["reads_after_fastp"] if row["reads_after_fastp"] else 0.0
+        # With host removal, what Cayman received is the microbial reads, not everything fastp kept, so
+        # that is the pass-rate denominator. Fragments are pairs for paired-end data; reads count mates.
+        hs = os.path.join(a.indir, f"{sid}_host_stats.tsv")
+        if os.path.exists(hs):
+            h = pd.read_csv(hs, sep="\t").iloc[0]
+            per = 2 if h["layout"] == "paired_end" else 1
+            row["host_reads_removed"] = float(h["host_fragments"]) * per
+            row["reads_into_cayman"] = float(h["microbial_fragments"]) * per
+        elif "reads_after_fastp" in row:
+            row["reads_into_cayman"] = row["reads_after_fastp"]
+        if "reads_into_cayman" in row:
+            row["pass_rate"] = row["reads_passing_filters"] / row["reads_into_cayman"] if row["reads_into_cayman"] else 0.0
         row["labels_detected"] = int((t[f"{kind}_rpkm"] > 0).sum())
         row["labels_gt1_rpkm"] = int((t[f"{kind}_rpkm"] > 1).sum())
         row["total_cazyme_rpkm"] = float(t[f"{kind}_rpkm"].sum())

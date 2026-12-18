@@ -28,6 +28,10 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/fastq"
 for s in A B; do for r in 1 2; do printf '' | gzip > "$WORK/fastq/sample${s}_R${r}.fastq.gz"; done; done
 : > "$WORK/substrate_map.csv"
+# An empty stand-in for a host index: a stub run only needs the files to exist.
+mkdir -p "$WORK/hostidx"
+for e in 1 2 3 4 rev.1 rev.2; do : > "$WORK/hostidx/fake.$e.bt2"; done
+HOST="$WORK/hostidx/fake"
 
 fail=0
 
@@ -64,7 +68,7 @@ for p in "${PIPELINES[@]}"; do
 
     # Database paths are placeholders: a stub never opens them.
     log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -stub-run \
-            --data_dir="$d" \
+            --data_dir="$d" --host_index="$HOST" \
             --kraken2_db=/dev/null --eggnog_refs=/dev/null --mpa_db=/dev/null \
             --substrate_map="$WORK/substrate_map.csv" 2>&1)
 
@@ -72,21 +76,46 @@ for p in "${PIPELINES[@]}"; do
         echo "FAIL"
         grep -E 'ERROR ~|Caused by' -A3 <<< "$log" | sed 's/^/    /' | head -8
         fail=1
+    elif ! grep -q 'host_deplete' <<< "$log"; then
+        echo "FAIL (host_deplete did not run)"
+        fail=1
     else
         echo "ok"
     fi
 done
 
+# Host removal switched off explicitly: no host step, and the reads still flow.
+printf '%-12s ' "host=none"
+d="$WORK/hostnone"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
+log=$(cd "$d" && nextflow run "$REPO/preprocess/preprocess.nf" -stub-run --data_dir="$d" --host_index=none 2>&1)
+if grep -qE 'ERROR|Caused by' <<< "$log"; then
+    echo "FAIL"; grep -E 'ERROR ~|Caused by' -A3 <<< "$log" | sed 's/^/    /' | head -8; fail=1
+elif grep -q 'host_deplete' <<< "$log" || [[ ! -f "$d/preprocessed/sampleA_filtered_R1.fastq.gz" ]]; then
+    echo "FAIL (host step ran, or the trimmed reads were not published as *_filtered_*)"; fail=1
+else
+    echo "ok"
+fi
+
+# Forgetting --host_index must stop the run at launch, not run without host removal.
+printf '%-12s ' "no host arg"
+d="$WORK/hostmissing"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
+log=$(cd "$d" && nextflow run "$REPO/kraken/kraken.nf" -stub-run --data_dir="$d" --kraken2_db=/dev/null 2>&1)
+if grep -q -- '--host_index is required' <<< "$log"; then
+    echo "ok (refused)"
+else
+    echo "FAIL (ran without --host_index)"; fail=1
+fi
+
 # The point of the shared module: a pipeline must reuse reads another one made, with no flags.
 printf '%-12s ' "reuse"
 d="$WORK/reuse"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
-pre=$(cd "$d" && nextflow run "$REPO/preprocess/preprocess.nf" -stub-run --data_dir="$d" 2>&1)
+pre=$(cd "$d" && nextflow run "$REPO/preprocess/preprocess.nf" -stub-run --data_dir="$d" --host_index="$HOST" 2>&1)
 if [[ ! -f "$d/preprocessed/preprocess_manifest.json" ]]; then
     echo "FAIL (preprocess.nf wrote no manifest)"
     fail=1
 else
     reuse=$(cd "$d" && nextflow run "$REPO/metaphlan/metaphlan.nf" -stub-run --data_dir="$d" \
-              --mpa_db=/dev/null 2>&1)
+              --host_index="$HOST" --mpa_db=/dev/null 2>&1)
     if grep -qE 'ERROR|Caused by' <<< "$reuse"; then
         echo "FAIL (reuse path)"
         grep -E 'ERROR ~|Caused by' -A3 <<< "$reuse" | sed 's/^/    /' | head -8
@@ -107,7 +136,7 @@ echo
 for p in "${PIPELINES[@]}"; do
     printf '%-12s ' "$p (slurm cfg)"
     d="$WORK/cfg_$p"; mkdir -p "$d/fastq"; cp "$WORK/fastq/"*.gz "$d/fastq/"
-    log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -preview -profile slurm --data_dir="$d" 2>&1)
+    log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -preview -profile slurm --data_dir="$d" --host_index=none 2>&1)
     if grep -qE 'Unknown config attribute|ERROR' <<< "$log"; then
         echo "FAIL"
         grep -E 'ERROR ~|Unknown config' <<< "$log" | sed 's/^/    /' | head -3

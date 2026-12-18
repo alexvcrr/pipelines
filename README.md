@@ -7,7 +7,7 @@ and examples; this page covers what they have in common.
 
 | Pipeline | What it does |
 |---|---|
-| `preprocess/preprocess.nf` | fastp → filtered reads + a manifest describing how they were made |
+| `preprocess/preprocess.nf` | fastp → host separation → microbial reads, host reads and counts, and a manifest describing how they were made |
 | `kraken/kraken.nf` | Kraken2 → Bracken → merged abundance tables → MultiQC |
 | `gene_quant/gene_quant.nf` | MEGAHIT → ORFs → clustering → mapping/counting → eggNOG annotation |
 | `cayman/cayman.nf` | Cayman CAZyme profiling against the GMGC10 human-gut catalogue |
@@ -96,33 +96,36 @@ Reads live in `<data_dir>/<raw_data>`, default `<data_dir>/fastq`, named `*_R{1,
 `*_{1,2}.fastq.gz` or `*_R{1,2}_001.fastq.gz`. Everything is written under `<data_dir>`.
 
     ENV=$(conda info --base)/envs/metagenomics
+    HOST=/proj/gibbons/refs/human_genome_ref/grch38/bt2_index/human_ref   # or "none"; see "Host reads"
+
+`--host_index` is required by every pipeline: there is deliberately no default (see [Host reads](#host-reads)).
 
 A pipeline run on raw reads preprocesses them first; the next one reuses that output with no extra flags:
 
     nextflow run kraken/kraken.nf \
-        --data_dir=/path/to/study --kraken2_db=/path/to/k2 --conda_env=$ENV
+        --data_dir=/path/to/study --host_index=$HOST --kraken2_db=/path/to/k2 --conda_env=$ENV
     nextflow run gene_quant/gene_quant.nf \
-        --data_dir=/path/to/study --eggnog_refs=/path/to/eggnog --conda_env=$ENV
+        --data_dir=/path/to/study --host_index=$HOST --eggnog_refs=/path/to/eggnog --conda_env=$ENV
 
 Running `preprocess.nf` up front is equivalent, and tidier when several pipelines will run:
 
-    nextflow run preprocess/preprocess.nf --data_dir=/path/to/study --conda_env=$ENV
-    nextflow run cayman/cayman.nf         --data_dir=/path/to/study --conda_env=$ENV
+    nextflow run preprocess/preprocess.nf --data_dir=/path/to/study --host_index=$HOST --conda_env=$ENV
+    nextflow run cayman/cayman.nf         --data_dir=/path/to/study --host_index=$HOST --conda_env=$ENV
 
 **On SLURM**, launch the head job as a job so it outlives your login session. `-s` is the pipeline, `-e`
 the environment, `-q` the queue; everything after `--` goes to the pipeline. Cayman needs about 26.5 GB
 per library, so give it a smaller `--max_jobs`:
 
     sbatch -p <queue> run_nextflow_slurm.sh -s kraken/kraken.nf -e $ENV -q <queue> \
-           -- --data_dir=/path/to/study --kraken2_db=/path/to/k2 --max_jobs=4
+           -- --data_dir=/path/to/study --host_index=$HOST --kraken2_db=/path/to/k2 --max_jobs=4
     sbatch -p <queue> run_nextflow_slurm.sh -s cayman/cayman.nf -e $ENV -q <queue> \
-           -- --data_dir=/path/to/study --max_jobs=6
+           -- --data_dir=/path/to/study --host_index=$HOST --max_jobs=6
 
 Single-end reads, a node too small to hold the eggNOG database in RAM, and resuming after a failure:
 
-    nextflow run gene_quant/gene_quant.nf --data_dir=/path/to/study --single_end=true \
+    nextflow run gene_quant/gene_quant.nf --data_dir=/path/to/study --host_index=$HOST --single_end=true \
         --eggnog_refs=/path/to/eggnog --eggnog_extra="" --conda_env=$ENV
-    nextflow run gene_quant/gene_quant.nf --data_dir=/path/to/study \
+    nextflow run gene_quant/gene_quant.nf --data_dir=/path/to/study --host_index=$HOST \
         --eggnog_refs=/path/to/eggnog --conda_env=$ENV -resume
 
 Per-pipeline options:
@@ -161,7 +164,48 @@ Every pipeline uses these values, which is what lets them share one set of reads
 
 Change any of them and the others will refuse to reuse the reads, so change them everywhere or not at all.
 
-Preprocessing does **not** do host depletion or deduplication. The manifest records that.
+Preprocessing does **not** deduplicate. The manifest records that.
+
+## Host reads
+
+After fastp, reads are split against a host genome with bowtie2, and **both halves are kept**: the
+microbial reads go to every downstream pipeline, and the host reads are written separately and counted,
+because the amount of host DNA is itself a useful measurement (host:microbial ratios, mitochondrial vs
+nuclear host DNA, and so on).
+
+`--host_index` is required and has no default: a bowtie2 index prefix, or `none` to keep host reads in. A
+default human index would silently strip the wrong genome from a mouse study; a default of "off" would
+silently leave human reads in a human one. The lab's GRCh38.p14 index is
+`/proj/gibbons/refs/human_genome_ref/grch38/bt2_index/human_ref`. There is no prebuilt mouse index yet:
+`/proj/gibbons/refs/GCF_000001635.27_GRCm39_genomic.fna` is a FASTA and needs `bowtie2-build` first.
+
+**The rule.** A pair is *host* if either mate aligns to the host, and *microbial* only if neither does — the
+rule Hostile uses and the one benchmarked in [Forbes et al. 2025](https://doi.org/10.1101/2025.03.21.644587)
+(PMID 41197619). Alignment is `--very-sensitive-local` (`--host_bowtie2_opts`), the best all-round human
+read removal setting in that benchmark.
+
+**What it writes**, under `<data_dir>/preprocessed`:
+
+| File | Contents |
+|---|---|
+| `<id>_filtered_R{1,2}.fastq.gz` | microbial reads: what every pipeline uses, under the same name as before |
+| `host/<id>_host_R{1,2}.fastq.gz` | host reads (`--publish_host_reads=false` to skip writing them) |
+| `host/<id>_host_stats.tsv` | per sample: fragments in, host, microbial, host pairs with both mates aligned |
+| `host/<id>_host_seqs.tsv` | host reads per host sequence, e.g. mitochondrial vs nuclear (sequence names are the reference's own) |
+| `host_summary.tsv` | every sample: fastp counts, host fraction, host:microbial ratio and its log10, and two flags |
+
+The flags mark, but never drop, samples with fewer than `--min_microbial_fragments` microbial pairs
+(default 1,000,000) or a host fraction above `--flag_host_fraction` (default 0.9), the lab SOP thresholds.
+
+**Reading the ratio.** These are *read* ratios: the share of sequenced DNA that came from the host, not a
+ratio of cells. A human genome is about a thousand times larger than a bacterial one, so one human cell
+yields far more reads than one bacterium. Compare host fractions between samples; do not convert them to
+cell counts. Host reads are human genetic data: keep `host/` on approved storage only.
+
+**Provenance and reuse.** The manifest records the index name, a sha256 over its files, the bowtie2
+version and options. `--host_index_sha256` turns that digest into a pin: a different index stops the run.
+`host_index` is compared on reuse like the trimming parameters, so reads cleaned against one host are
+never silently reused by a run that asked for another, or for none.
 
 ## Testing a change
 
@@ -170,7 +214,12 @@ Run before pushing a change to any `.nf` file:
     bash tests/stub_test.sh            # all pipelines, seconds each
     bash tests/stub_test.sh kraken     # one of them
     bash tests/test_manifest.sh        # the manifest writer on its own
-    python3 tests/test_params.py       # every params.* is declared
+    python3 tests/test_params.py       # every params.* is declared, every reuse key is compared
+    bash tests/test_host_separation.sh # host separation for real, on synthetic reads (about a minute)
+
+`test_host_separation.sh` runs fastp, bowtie2 and samtools on a few hundred synthetic pairs whose origin is
+known, and checks every count the host step reports in both layouts, plus the reuse rule against the
+manifest it wrote. The stub test cannot: a stub replaces exactly the logic that decides host vs microbial.
 
 Every process has a `stub:` block, so `-stub-run` builds the whole DAG, binds every channel and checks the
 declared outputs appear, using no real tool, database or network. The script also exercises the reuse path
@@ -186,7 +235,8 @@ at the last step of a long run.
 ```
 bin/check_preprocessing.py          the reuse rule, in one place
 bin/write_preprocess_manifest.sh    writes the manifest
-modules/preprocess.nf               fastp + the manifest, shared by every pipeline
+bin/host_summary.py                 merges the per-sample host counts into host_summary.tsv
+modules/preprocess.nf               fastp, host separation and the manifest, shared by every pipeline
 modules/reads.nf                    reuse-or-preprocess, shared by every pipeline
 <pipeline>/<pipeline>.nf            one pipeline each, resources declared per process
 <pipeline>/README.md                that pipeline's database details and examples

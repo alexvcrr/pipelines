@@ -9,6 +9,8 @@ A stub run cannot catch this, because a stub replaces the script that would have
 
     python3 tests/test_params.py
 """
+from __future__ import annotations   # set[str] annotations on Python 3.8, which the env ships
+
 import pathlib
 import re
 import sys
@@ -57,6 +59,24 @@ def main() -> int:
         failures += 1
     else:
         print("  ok    nextflow.config")
+
+    # check_preprocessing.py skips any parameter the caller does not pass, so a key missing from the
+    # --expect list in reads.nf is never compared: reads made differently are reused without a word.
+    # That is how trim_front2 and detect_adapter_for_pe went unchecked. A stub run cannot see this (the
+    # check has a stub), so compare the two lists directly.
+    src = (ROOT / "bin" / "check_preprocessing.py").read_text()
+    meaningful = set(re.findall(r'"(\w+)"', re.search(r"MEANINGFUL = \((.*?)\)", src, re.S).group(1)))
+    reads = (ROOT / "modules" / "reads.nf").read_text()
+    expect_block = re.search(r"--expect(.*?)\"\"\"", reads, re.S).group(1)
+    passed = set(re.findall(r"(\w+)=\$\{", expect_block))
+    unpassed = sorted(meaningful - passed)
+    if unpassed:
+        print("  FAIL  modules/reads.nf --expect")
+        for k in unpassed:
+            print(f"            {k} is compared by check_preprocessing.py but never passed to it")
+        failures += 1
+    else:
+        print("  ok    modules/reads.nf passes every compared preprocessing parameter")
 
     print()
     print("params test: ok" if not failures else "params test: FAILURES above")

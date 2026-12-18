@@ -28,7 +28,8 @@ depletion, for instance -- because that cannot be repaired by reusing the reads.
 Usage
 -----
   check_preprocessing.py --manifest <dir>/preprocess_manifest.json \
-      --expect single_end=false trim_front=5 min_length=50 quality_threshold=20 read_length=150 \
+      --expect single_end=false trim_front=5 trim_front2=5 detect_adapter_for_pe=true min_length=50 \
+               quality_threshold=20 read_length=150 host_index=human_ref \
       [--require-performed host_depletion] [--allow-mismatch] [--json-out used_preprocessing.json]
 
 Exit 0: safe to reuse (or mismatches waived). Exit 1: do not reuse. Exit 2: usage/parse error.
@@ -43,7 +44,7 @@ from pathlib import Path
 # Parameters that change the reads themselves. Anything not in here (thread counts, output paths)
 # cannot alter the result and is deliberately not compared.
 MEANINGFUL = ("single_end", "trim_front", "trim_front2", "detect_adapter_for_pe",
-              "min_length", "quality_threshold", "read_length")
+              "min_length", "quality_threshold", "read_length", "host_index")
 
 
 def norm(v: object) -> str:
@@ -86,6 +87,10 @@ def main() -> int:
         return 2
 
     got = {k: v for k, v in (man.get("params") or {}).items()}
+    # Manifests written before host removal existed do not record host_index, but they do record that
+    # host depletion was not performed -- which is exactly host_index=none.
+    if "host_index" not in got and "host_depletion" in (man.get("not_performed") or []):
+        got["host_index"] = "none"
     want: dict[str, str] = {}
     for item in a.expect:
         if "=" not in item:
