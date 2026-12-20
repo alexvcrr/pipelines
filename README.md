@@ -2,7 +2,7 @@
 
 Nextflow pipelines for shotgun metagenomics, set up to run on SLURM with conda.
 
-Four analysis pipelines over one shared preprocessing step. Each has its own README with database details
+Five analysis pipelines over one shared preprocessing step. Each has its own README with database details
 and examples; this page covers what they have in common.
 
 | Pipeline | What it does |
@@ -12,6 +12,7 @@ and examples; this page covers what they have in common.
 | `gene_quant/gene_quant.nf` | MEGAHIT → ORFs → clustering → mapping/counting → eggNOG annotation |
 | `cayman/cayman.nf` | Cayman CAZyme profiling against the GMGC10 human-gut catalogue |
 | `metaphlan/metaphlan.nf` | MetaPhlAn 4 taxonomic profiling |
+| `humann/humann.nf` | HUMAnN 3.9 functional profiling (gene families, pathways, KO/EC), on its own MetaPhlAn profiles or on `metaphlan.nf`'s |
 
 ## Setting up
 
@@ -28,6 +29,8 @@ Pass it with `--conda_env` (or `-e` to the SLURM launcher); `nextflow.config` ap
 
 See `environments/README.md` for the pinned packages.
 
+`humann.nf` can also run its HUMAnN steps in a separate env with `--humann_env`; see `humann/README.md`.
+
 ### Databases
 
 Each must be fetched once before the first real run. Sizes are approximate.
@@ -38,6 +41,7 @@ Each must be fetched once before the first real run. Sizes are approximate.
 | `gene_quant.nf` | eggNOG v5 | ~48 GB | `--eggnog_refs` |
 | `metaphlan.nf` | MetaPhlAn 4 bowtie2 index | ~24 GB | `--mpa_db`, `--mpa_index` |
 | `cayman.nf` | GMGC10 catalogue + CAZy annotation, indexed | ~21 GB | `--db_dir`, or `--db_record` to fetch |
+| `humann.nf` | MetaPhlAn 4 vJun23 index, ChocoPhlAn v201901_v31, UniRef90 201901b, utility mapping | ~24 + ~20 + ~36 GB | `--mpa_db`, `--mpa_index`, `--humann_nuc_db`, `--humann_prot_db`, `--humann_utility_db` |
 
 **Kraken2 + Bracken.** The default is the UHGG v2.0.1 human-gut catalogue, which MGnify publishes as a
 ready-built Kraken2 database with the Bracken files already in it:
@@ -214,6 +218,7 @@ Run before pushing a change to any `.nf` file:
     bash tests/stub_test.sh            # all pipelines, seconds each
     bash tests/stub_test.sh kraken     # one of them
     bash tests/test_manifest.sh        # the manifest writer on its own
+    bash tests/test_humann_scripts.sh  # humann.nf's profile check and QC table, on synthetic files
     python3 tests/test_params.py       # every params.* is declared, every reuse key is compared
     bash tests/test_host_separation.sh # host separation for real, on synthetic reads (about a minute)
 
@@ -238,6 +243,7 @@ bin/write_preprocess_manifest.sh    writes the manifest
 bin/host_summary.py                 merges the per-sample host counts into host_summary.tsv
 modules/preprocess.nf               fastp, host separation and the manifest, shared by every pipeline
 modules/reads.nf                    reuse-or-preprocess, shared by every pipeline
+modules/metaphlan.nf                MetaPhlAn profiling, shared by metaphlan.nf and humann.nf
 <pipeline>/<pipeline>.nf            one pipeline each, resources declared per process
 <pipeline>/README.md                that pipeline's database details and examples
 <pipeline>/nextflow.config          includes the root config, so any launch directory works

@@ -15,10 +15,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO="$PWD"
-PIPELINES=("${@:-preprocess kraken gene_quant cayman metaphlan}")
+PIPELINES=("${@:-preprocess kraken gene_quant cayman metaphlan humann}")
 # The helpers check reads every pipeline's .nf, so it resolves script references against every pipeline
 # directory -- not just the ones selected on the command line, which would report the others as missing.
-ALL_PIPELINES=(preprocess kraken gene_quant cayman metaphlan)
+ALL_PIPELINES=(preprocess kraken gene_quant cayman metaphlan humann)
 read -r -a PIPELINES <<< "${PIPELINES[*]}"
 
 WORK="$(mktemp -d -t nf_stub_XXXXXX)"
@@ -127,6 +127,27 @@ else
         fail=1
     fi
 fi
+
+# humann.nf given metaphlan.nf's profiles: MetaPhlAn must not run again, and the profiles must be checked.
+printf '%-12s ' "humann+mpa"
+d="$WORK/humann_mpa"; mkdir -p "$d/mpa"; cp -r "$WORK/fastq" "$d/fastq"
+for s in A B; do printf '#mpa_vJun23_CHOCOPhlAnSGB_202403\n' > "$d/mpa/sample${s}_metaphlan.txt"; done
+log=$(cd "$d" && nextflow run "$REPO/humann/humann.nf" -stub-run --data_dir="$d" --host_index=none \
+        --metaphlan_profiles="$d/mpa" 2>&1)
+if grep -qE 'ERROR|Caused by' <<< "$log"; then
+    echo "FAIL"; grep -E 'ERROR ~|Caused by' -A3 <<< "$log" | sed 's/^/    /' | head -8; fail=1
+elif grep -qE '\] (process > )?metaphlan' <<< "$log" || ! grep -q 'check_profiles' <<< "$log" \
+        || ! grep -q 'humann_qc' <<< "$log"; then
+    echo "FAIL (MetaPhlAn ran again, or the profile check / QC did not run)"; fail=1
+else
+    echo "ok (profiles reused and checked)"
+fi
+
+# HUMAnN 3.9 only takes vJun23 profiles: another index must be refused at launch.
+printf '%-12s ' "humann idx"
+log=$(cd "$d" && nextflow run "$REPO/humann/humann.nf" -stub-run --data_dir="$d" --host_index=none \
+        --mpa_index=mpa_vJan25_CHOCOPhlAnSGB_202503 2>&1)
+if grep -q 'is not a vJun23 index' <<< "$log"; then echo "ok (refused)"; else echo "FAIL (ran with a non-vJun23 index)"; fail=1; fi
 
 # The stub runs above use the local executor, so they never evaluate the slurm profile -- which is where
 # undeclared params hide. Config is evaluated before the pipeline script, so a params.x that the config

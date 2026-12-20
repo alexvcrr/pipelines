@@ -10,7 +10,7 @@
 # which matters -- metabat2 is what used to make fastp 1.4.0 unresolvable, and without it the whole set
 # solves cleanly with fastp 1.4.0 for every pipeline.
 #
-# Four pins are deliberate; everything else is left to the solver so this stays readable and solves on any
+# Five pins are deliberate; everything else is left to the solver so this stays readable and solves on any
 # platform. Each pin exists because the newest version is not the one these pipelines and databases expect:
 #
 #   eggnog-mapper <3.0.0a0  2.x is what the eggNOG v5 database is built for. Note the a0: without it,
@@ -18,12 +18,15 @@
 #                           below its release.
 #   metaphlan     4.1.x     matches the mpa_vJun23_CHOCOPhlAnSGB_202403 index. Profiles built against
 #                           different indexes must never be merged, so moving version means re-profiling.
-#   salmon        1.x       2.x changed the index format; 1.x is what the gene_quant recipe was built on.
+#   humann        3.9       accepts MetaPhlAn 4 profiles only from vJun23 databases, i.e. the
+#                           metaphlan 4.1.x pin above, and expects ChocoPhlAn v201901_v31 + UniRef 201901b.
+#   salmon        1.x      2.x changed the index format; 1.x is what the gene_quant recipe was built on.
 #   nextflow      >=24.10   the DSL these pipelines use.
 #
 # Resolved versions at the time of writing, for reference rather than as a guarantee: fastp 1.4.0,
 # kraken2 2.17.2, bracken 3.1, krakentools 1.2.1, megahit 1.2.9, prodigal 2.6.3, mmseqs2 20.ae60e,
-# salmon 1.12.1, diamond 2.2.8, eggnog-mapper 2.1.13, metaphlan 4.1.2, cayman 0.13.0, multiqc 1.35.
+# salmon 1.12.1, diamond 2.2.8, eggnog-mapper 2.1.13, metaphlan 4.1.2, cayman 0.13.0, multiqc 1.35, humann 3.9.
+# Adding humann 3.9 changed no other resolved version (checked with a dry-run solve, 2026-12-18).
 name: metagenomics
 channels:
   - bioconda
@@ -51,6 +54,8 @@ dependencies:
   # metaphlan.nf
   - metaphlan>=4.1,<4.2
   - bowtie2
+  # humann.nf (also uses metaphlan, bowtie2 and diamond above)
+  - humann=3.9
   # reporting and the helper scripts
   - multiqc
   - pandas
