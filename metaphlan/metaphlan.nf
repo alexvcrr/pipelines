@@ -16,6 +16,7 @@ params.single_end = false
 params.threads = 12
 params.publish_mode = "copy"
 params.pipeline_outdir = "metaphlan"
+params.mpa_publish_dir = params.pipeline_outdir   // where modules/metaphlan.nf publishes the profiles
 
 // Reads come from the shared module: this pipeline reuses <data_dir>/preprocessed if it is there and
 // matches, and preprocesses for itself if it is not. The recipe is the repository's shared one, which
@@ -88,41 +89,8 @@ if (params.help) {
 }
 
 include { GET_READS } from '../modules/reads'
-
-process metaphlan {
-    tag "$id"
-    cpus { params.threads as int }
-    memory { 32.GB * task.attempt }   // starting guess: check trace/sacct and tune
-    time   { 12.h  * task.attempt }
-    publishDir "${params.data_dir}/${params.pipeline_outdir}", mode: params.publish_mode, overwrite: true
-
-    input:
-    // 'reads' is always a list (GET_READS guarantees it); Nextflow stages the filtered reads into the
-    // task directory, so this never reads from publishDir.
-    tuple val(id), path(reads)
-
-    output:
-    tuple val(id), path("${id}_metaphlan.txt")
-
-    script:
-    // single-end: one file; paired-end: "R1,R2" (same behaviour as before)
-    def fq = reads.join(',')
-    """
-    metaphlan ${fq} \
-        --input_type fastq \
-        --nproc ${task.cpus} \
-        --index ${params.mpa_index} \
-        --bowtie2db ${params.mpa_db} \
-        --bowtie2out ${id}_metagenome.bowtie2.bz2 \
-        --unclassified_estimation \
-        --add_viruses \
-        -o ${id}_metaphlan.txt
-    """
-    stub:
-    """
-    touch ${id}_metaphlan.txt
-    """
-}
+// The profiling step itself is shared with humann/humann.nf, so both pipelines make the same profiles.
+include { metaphlan } from '../modules/metaphlan'
 
 process merge_metaphlan {
     cpus 1
