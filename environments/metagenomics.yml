@@ -27,6 +27,9 @@
 # kraken2 2.17.2, bracken 3.1, krakentools 1.2.1, megahit 1.2.9, prodigal 2.6.3, mmseqs2 20.ae60e,
 # salmon 1.12.1, diamond 2.2.8, eggnog-mapper 2.1.13, metaphlan 4.1.2, cayman 0.13.0, multiqc 1.35, humann 3.9.
 # Adding humann 3.9 changed no other resolved version (checked with a dry-run solve, 2026-12-18).
+# Adding the analysis packages (numpy ... ipykernel, below) changed no other resolved version either
+# (dry-run solve, 2026-12-20): scipy 1.15.2, statsmodels 0.15.0, scikit-learn 1.7.2, scikit-bio 0.7.3,
+# matplotlib-base 3.8.4, seaborn 0.13.2, nbconvert 7.17.1, ipykernel 7.3.0.
 name: metagenomics
 channels:
   - bioconda
@@ -59,3 +62,14 @@ dependencies:
   # reporting and the helper scripts
   - multiqc
   - pandas
+  # analysis scripts and notebooks run downstream of the pipelines, so one env can serve whole projects
+  - numpy
+  - scipy
+  - statsmodels
+  - scikit-learn
+  - scikit-bio
+  - matplotlib-base        # not "matplotlib", which also pulls in a Qt GUI stack
+  - seaborn
+  - pyyaml
+  - nbconvert              # jupyter nbconvert --execute, for notebooks run as pipeline steps
+  - ipykernel

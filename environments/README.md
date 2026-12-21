@@ -15,7 +15,11 @@ Pass it to a pipeline, and `nextflow.config` applies it to every process:
 fastp for preprocessing; kraken2, bracken and krakentools for `kraken.nf`; megahit, prodigal, mmseqs2,
 salmon, diamond and eggnog-mapper for `gene_quant.nf`; cayman, bwa and samtools for `cayman.nf`; metaphlan
 and bowtie2 for `metaphlan.nf`; humann for `humann.nf`, which also uses metaphlan, bowtie2 and diamond;
-multiqc and pandas for reporting and the helper scripts.
+multiqc and pandas for reporting and the helper scripts; and numpy, scipy, statsmodels, scikit-learn,
+scikit-bio, matplotlib-base, seaborn, pyyaml, nbconvert and ipykernel for analysis scripts and notebooks
+run downstream of the pipelines, so a project can use this one env throughout. `matplotlib-base` is used
+rather than `matplotlib`, which pulls in a Qt GUI stack. Adding these changed no other resolved version
+(dry-run solve, 2026-12-20).
 
 Two of these are easy to overlook: `gene_quant.nf` quantifies with **salmon**, and `count_taxa` calls
 **`kreport2mpa.py` from krakentools**. An environment missing either will fail partway through a run
