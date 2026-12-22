@@ -18,9 +18,20 @@ One environment serves every pipeline here; pass it with
 ## Database
 
 The default is the **UHGG v2.0.1 human-gut catalogue** (~29 GB), which MGnify publishes ready-built with its
-abundance-estimation files included — see the [top-level README](../README.md#databases) for the download
-command. UHGG is assembled from metagenome-assembled genomes as well as isolates, so it covers gut species
-that have no isolate genome in RefSeq; on faecal data that is worth a large fraction of reads.
+abundance-estimation (Bracken) files included:
+
+    wget -r -np -nH --cut-dirs=6 -R "index.html*" \
+      https://ftp.ebi.ac.uk/pub/databases/metagenomics/mgnify_genomes/human-gut/v2.0.1/kraken2_db_uhgg_v2.0.1/
+
+Point `--kraken2_db` at the downloaded directory.
+
+UHGG is built from metagenome-assembled genomes as well as isolates, so it covers gut species that have no
+isolate genome in RefSeq. On human faecal data that is the difference between classifying a minority of
+reads and most of them: against a RefSeq complete-genome database, a UHGG-based database's classification rate was
+44.6% higher on average across 1,022 faecal samples ([Kim et al. 2021, *Genome Medicine*
+13](https://pmc.ncbi.nlm.nih.gov/articles/PMC8394144/), PMC8394144). The general-purpose indexes
+([the index collection](https://benlangmead.github.io/aws-indexes/k2), e.g. PlusPF) are the alternative when
+the samples are not gut; set one with `--kraken2_db`.
 
 **Its taxonomy is GTDB, not NCBI.** Names follow GTDB (`Methanobacteriota`, not `Euryarchaeota`) and the
 taxon IDs are catalogue-specific. Do not join them to NCBI taxids, and do not merge these profiles with ones
@@ -51,7 +62,7 @@ it on fast local or parallel storage; on a slow network mount this step dominate
 ## Run
 
 `--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
-[Host reads](../README.md#host-reads).
+[Host reads](../preprocess/README.md#host-reads).
 
     nextflow run kraken/kraken.nf \\
         --data_dir=/path/to/study --host_index=$HOST \\

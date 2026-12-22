@@ -61,6 +61,16 @@ catalogues are not comparable, so one run uses one.
 `--meteor_ref` is required and has no default. It must be the catalogue folder itself: the one holding
 `<catalogue>_reference.json`. Pointing it one level too high is refused at launch.
 
+A downloaded catalogue unpacks to `<catalogue>/<catalogue>_reference.json`, `database/` (annotation
+`.feather` files and the species tree) and `fasta/` (the gene FASTA and a prebuilt bowtie2 index, so
+nothing is built at run time). `meteor download -c` checks the archive's md5 and then deletes it. Unpacked
+sizes (2026-12): `hs_10_4_gut` 19 GB (12.7 GB download; 1,990 MSPs, GTDB r232, KEGG 120), `mm_5_0_gut`
+13 GB (1,252 MSPs). Record a checksum list once unpacked, e.g.
+`find hs_10_4_gut -type f | sort | xargs sha256sum > hs_10_4_gut.sha256`.
+
+Resources seen for one sample (775k read pairs) against `hs_10_4_gut`: `meteor_map` 22 GB peak memory
+(the index; it grows little with depth), 4 min on 12 cpus; `meteor_profile` 4.6 GB, 11 min on one core.
+
 ## Parameters
 
 Every Meteor2 setting is exposed, with Meteor2's own default unless noted:

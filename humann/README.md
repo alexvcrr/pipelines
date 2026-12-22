@@ -72,14 +72,21 @@ made here and there come from the same MetaPhlAn.
 | `--humann_prot_db` | UniRef90 `201901b` DIAMOND folder (~36 GB) | `/proj/gibbons/refs/humann_chocophlan/uniref` |
 | `--humann_utility_db` | `utility_mapping` folder, for regrouping | `/proj/gibbons/refs/humann_chocophlan/utility_mapping` |
 
-Elsewhere, fetch the databases with `humann_databases --download chocophlan full <dir>`,
-`humann_databases --download uniref uniref90_diamond <dir>` and
-`humann_databases --download utility_mapping full <dir>`.
+Elsewhere, fetch them once (in the `metagenomics` env):
+
+    metaphlan --install --index mpa_vJun23_CHOCOPhlAnSGB_202403 --bowtie2db /path/to/mpa_db   # ~24 GB
+    humann_databases --download chocophlan full /path/to/humann_db                         # ~20 GB
+    humann_databases --download uniref uniref90_diamond /path/to/humann_db                 # ~36 GB
+    humann_databases --download utility_mapping full /path/to/humann_db
+
+Each command makes its own subfolder; pass those as `--humann_nuc_db`, `--humann_prot_db` and
+`--humann_utility_db`. The MetaPhlAn index has to be the one this HUMAnN release expects: see
+[Which HUMAnN goes with which MetaPhlAn database](#which-humann-goes-with-which-metaphlan-database).
 
 ## Run
 
 `--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
-[Host reads](../README.md#host-reads).
+[Host reads](../preprocess/README.md#host-reads).
 
     sbatch run_nextflow_slurm.sh -s humann/humann.nf -e $ENV -q <queue> -- \
         --data_dir=/path/to/study --host_index=$HOST
