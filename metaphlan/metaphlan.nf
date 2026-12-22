@@ -82,11 +82,6 @@ def helpMessage() {
 }
 
 params.help = false
-// Show help message
-if (params.help) {
-    helpMessage()
-    exit 0
-}
 
 include { GET_READS } from '../modules/reads'
 // The profiling step itself is shared with humann/humann.nf, so both pipelines make the same profiles.
@@ -203,6 +198,10 @@ process multiqc {
 }
 
 workflow {
+    if (params.help) {
+        helpMessage()
+        exit 0
+    }
     // Reuse <data_dir>/preprocessed if it is there and was made the same way, otherwise preprocess here.
     GET_READS("metaphlan.nf")
 

@@ -68,7 +68,7 @@ params.ranks = "D,P,G,S"       // taxonomic levels to produce tables for
 params.pipeline_outdir = "taxonomy"
 
 params.help = false
-if (params.help) {
+def helpMessage() {
     log.info """
     Taxonomic profiling (Kraken2 + Bracken)
 
@@ -89,12 +89,9 @@ if (params.help) {
       --host_index [str]          REQUIRED. bowtie2 index prefix of the host genome, or "none".
       --trim_front, --min_length, --quality_threshold, --read_length
     """.stripIndent()
-    exit 0
 }
 
 include { GET_READS } from '../modules/reads'
-
-Channel.of(params.ranks.split(",")).set{ levels }
 
 process kraken {
     tag "$id"
@@ -258,6 +255,12 @@ process multiqc {
 }
 
 workflow {
+    if (params.help) {
+        helpMessage()
+        exit 0
+    }
+
+    levels = Channel.of(params.ranks.split(","))
     GET_READS("kraken.nf")
 
     kraken(GET_READS.out.reads)

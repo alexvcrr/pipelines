@@ -15,10 +15,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 REPO="$PWD"
-PIPELINES=("${@:-preprocess kraken gene_quant cayman metaphlan humann}")
+PIPELINES=("${@:-preprocess kraken gene_quant cayman metaphlan humann meteor}")
 # The helpers check reads every pipeline's .nf, so it resolves script references against every pipeline
 # directory -- not just the ones selected on the command line, which would report the others as missing.
-ALL_PIPELINES=(preprocess kraken gene_quant cayman metaphlan humann)
+ALL_PIPELINES=(preprocess kraken gene_quant cayman metaphlan humann meteor)
 read -r -a PIPELINES <<< "${PIPELINES[*]}"
 
 WORK="$(mktemp -d -t nf_stub_XXXXXX)"
@@ -32,6 +32,10 @@ for s in A B; do for r in 1 2; do printf '' | gzip > "$WORK/fastq/sample${s}_R${
 mkdir -p "$WORK/hostidx"
 for e in 1 2 3 4 rev.1 rev.2; do : > "$WORK/hostidx/fake.$e.bt2"; done
 HOST="$WORK/hostidx/fake"
+# A stand-in Meteor2 catalogue: meteor.nf reads its *_reference.json at launch.
+mkdir -p "$WORK/meteor_ref"
+echo '{"reference_info":{"reference_name":"stub","reference_date":"2026-01-01","database_type":"complete"}}' \
+    > "$WORK/meteor_ref/stub_reference.json"
 
 fail=0
 
@@ -70,7 +74,7 @@ for p in "${PIPELINES[@]}"; do
     log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -stub-run \
             --data_dir="$d" --host_index="$HOST" \
             --kraken2_db=/dev/null --eggnog_refs=/dev/null --mpa_db=/dev/null \
-            --substrate_map="$WORK/substrate_map.csv" 2>&1)
+            --substrate_map="$WORK/substrate_map.csv" --meteor_ref="$WORK/meteor_ref" 2>&1)
 
     if grep -qE 'ERROR|Caused by' <<< "$log"; then
         echo "FAIL"
@@ -149,6 +153,34 @@ log=$(cd "$d" && nextflow run "$REPO/humann/humann.nf" -stub-run --data_dir="$d"
         --mpa_index=mpa_vJan25_CHOCOPhlAnSGB_202503 2>&1)
 if grep -q 'is not a vJun23 index' <<< "$log"; then echo "ok (refused)"; else echo "FAIL (ran with a non-vJun23 index)"; fail=1; fi
 
+# meteor.nf: forgetting --meteor_ref, or pointing it one folder too high, must stop the run at launch.
+printf '%-12s ' "meteor ref"
+d="$WORK/meteor_noref"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
+log1=$(cd "$d" && nextflow run "$REPO/meteor/meteor.nf" -stub-run --data_dir="$d" --host_index=none 2>&1)
+log2=$(cd "$d" && nextflow run "$REPO/meteor/meteor.nf" -stub-run --data_dir="$d" --host_index=none \
+         --meteor_ref="$WORK" 2>&1)
+if grep -q -- '--meteor_ref is required' <<< "$log1" && grep -q 'must hold exactly one' <<< "$log2"; then
+    echo "ok (refused)"
+else
+    echo "FAIL (ran without a valid --meteor_ref)"; fail=1
+fi
+
+# meteor.nf with strain profiling on, and with the length filter off: both wirings must bind.
+printf '%-12s ' "meteor opts"
+d="$WORK/meteor_opts"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
+log1=$(cd "$d" && nextflow run "$REPO/meteor/meteor.nf" -stub-run --data_dir="$d" --host_index=none \
+         --meteor_ref="$WORK/meteor_ref" --meteor_strain=true 2>&1)
+log2=$(cd "$d" && nextflow run "$REPO/meteor/meteor.nf" -stub-run --data_dir="$d" --host_index=none \
+         --meteor_ref="$WORK/meteor_ref" --meteor_min_length=0 2>&1)
+if grep -qE 'ERROR|Caused by' <<< "$log1$log2"; then
+    echo "FAIL"; grep -E 'ERROR ~|Caused by' -A3 <<< "$log1$log2" | sed 's/^/    /' | head -8; fail=1
+elif ! grep -q 'meteor_tree' <<< "$log1" || grep -q 'length_filter' <<< "$log2" \
+        || [[ ! -f "$d/meteor/meteor_sample_qc.tsv" ]]; then
+    echo "FAIL (strain/tree did not run, the length filter ran when off, or no QC table)"; fail=1
+else
+    echo "ok (strain + tree; no length filter)"
+fi
+
 # The stub runs above use the local executor, so they never evaluate the slurm profile -- which is where
 # undeclared params hide. Config is evaluated before the pipeline script, so a params.x that the config
 # reads but nothing declares is an "Unknown config attribute" error that kills the run at launch. This
@@ -157,7 +189,8 @@ echo
 for p in "${PIPELINES[@]}"; do
     printf '%-12s ' "$p (slurm cfg)"
     d="$WORK/cfg_$p"; mkdir -p "$d/fastq"; cp "$WORK/fastq/"*.gz "$d/fastq/"
-    log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -preview -profile slurm --data_dir="$d" --host_index=none 2>&1)
+    log=$(cd "$d" && nextflow run "$REPO/$p/$p.nf" -preview -profile slurm --data_dir="$d" --host_index=none \
+            --meteor_ref="$WORK/meteor_ref" 2>&1)
     if grep -qE 'Unknown config attribute|ERROR' <<< "$log"; then
         echo "FAIL"
         grep -E 'ERROR ~|Unknown config' <<< "$log" | sed 's/^/    /' | head -3

@@ -59,7 +59,7 @@ params.requires_performed = ""
 params.pipeline_outdir = "preprocessed"
 
 params.help = false
-if (params.help) {
+def helpMessage() {
     log.info """
     Read preprocessing (fastp), shared by the other pipelines in this repo
 
@@ -86,7 +86,6 @@ if (params.help) {
 
     Not done: deduplication. The manifest says so.
     """.stripIndent()
-    exit 0
 }
 
 // The same reads-making path every other pipeline uses (force_preprocess is true here), so fastp, host
@@ -94,5 +93,9 @@ if (params.help) {
 include { GET_READS } from '../modules/reads'
 
 workflow {
+    if (params.help) {
+        helpMessage()
+        exit 0
+    }
     GET_READS("preprocess.nf")
 }

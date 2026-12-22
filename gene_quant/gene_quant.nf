@@ -66,7 +66,7 @@ params.megahit_extra = ""      // extra MEGAHIT arguments; anything here can cha
 params.pipeline_outdir = "genes"
 
 params.help = false
-if (params.help) {
+def helpMessage() {
     log.info """
     Assembly and gene quantification
 
@@ -90,7 +90,6 @@ if (params.help) {
       --host_index [str]          REQUIRED. bowtie2 index prefix of the host genome, or "none".
       --trim_front, --min_length, --quality_threshold, --read_length
     """.stripIndent()
-    exit 0
 }
 
 include { GET_READS } from '../modules/reads'
@@ -422,6 +421,10 @@ process merge_annotations {
 }
 
 workflow {
+    if (params.help) {
+        helpMessage()
+        exit 0
+    }
     GET_READS("gene_quant.nf")
     filtered = GET_READS.out.reads
 

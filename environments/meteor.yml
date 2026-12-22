@@ -1,0 +1,16 @@
+# Meteor2, for meteor/meteor.nf. A separate environment because Meteor2 brings its own Python (3.13) and
+# pandas (3.x), which the metagenomics env deliberately does not use (see metagenomics.yml). meteor.nf runs
+# preprocessing, the length filter and MultiQC in the metagenomics env (--conda_env) and only the meteor
+# steps here (--meteor_env), so this env needs nothing but Meteor2 and what it depends on.
+#
+#   conda env create -p /path/to/envs/meteor -f environments/meteor.yml
+#
+# Pinned to the version the pipeline was written and tested against: meteor's subcommands and options have
+# changed between releases. Resolved at the time of writing (2026-12-21): meteor 2.0.23, python 3.13.18,
+# bowtie2 2.5.5, samtools 1.24, freebayes 1.3.10, pysam 0.24.1, pandas 3.1.2.
+name: meteor
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - meteor=2.0.23
