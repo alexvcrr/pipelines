@@ -76,7 +76,7 @@ params.richness_rpkm = 1      // RPKM at or above which a family counts as prese
 params.pcoa_axes = 10         // PCoA axes written out by the per-substrate units step
 
 params.help = false
-if (params.help) {
+def helpMessage() {
     log.info """
     CAZyme profiling (Cayman, GMGC10 human-gut catalogue)
 
@@ -100,7 +100,6 @@ if (params.help) {
       --trim_front, --trim_front2, --detect_adapter_for_pe, --min_length,
       --quality_threshold, --read_length
     """.stripIndent()
-    exit 0
 }
 
 include { GET_READS } from '../modules/reads'
@@ -271,6 +270,10 @@ process CAYMAN_UNITS {
 }
 
 workflow {
+    if (params.help) {
+        helpMessage()
+        exit 0
+    }
     GET_READS("cayman.nf")
 
     if (params.db_dir) {

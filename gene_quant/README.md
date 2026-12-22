@@ -35,7 +35,7 @@ jobs, which helps wall-clock time but multiplies the memory if `--dbmem` is on.
 ## Run
 
 `--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
-[Host reads](../README.md#host-reads).
+[Host reads](../preprocess/README.md#host-reads).
 
     nextflow run gene_quant/gene_quant.nf \\
         --data_dir=/path/to/study --host_index=$HOST \\

@@ -139,7 +139,7 @@ def main():
               "pangenomes_searched", "species_with_nucleotide_hits", "unaligned_after_nucleotide_pct", "unaligned_after_translated_pct",
               "unmapped_pct", "unintegrated_pct", "gene_families_detected", "pathways_detected"]
     with open(a.out, "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=fields, delimiter="\t", restval="")
+        w = csv.DictWriter(fh, fieldnames=fields, delimiter="\t", restval="", lineterminator="\n")
         w.writeheader()
         for r in rows:
             w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()})

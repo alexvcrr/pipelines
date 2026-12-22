@@ -106,24 +106,25 @@ def helpMessage() {
 }
 
 params.help = false
-if (params.help) {
-    helpMessage()
-    exit 0
-}
 
 // Settings that would only fail after hours of HUMAnN are checked at launch instead.
-def REGROUPS = ['ko', 'level4ec', 'eggnog', 'go', 'pfam', 'rxn']
-def regroups = params.humann_regroup.toString().tokenize(',')*.trim().findAll { it }
-def badGroups = regroups - REGROUPS
-if (badGroups) {
-    error "--humann_regroup: unknown ${badGroups.join(', ')}; choose from ${REGROUPS.join(', ')}"
+def regroupList() {
+    return params.humann_regroup.toString().tokenize(',')*.trim().findAll { it }
 }
-if (!(params.humann_units in ['cpm', 'relab'])) {
-    error "--humann_units must be cpm or relab, not '${params.humann_units}'"
-}
-if (!params.mpa_index.toString().contains(params.humann_mpa_family.toString())) {
-    error "--mpa_index ${params.mpa_index} is not a ${params.humann_mpa_family} index; HUMAnN 3.9 only " +
-          "accepts MetaPhlAn 4 profiles from ${params.humann_mpa_family} databases (see humann/README.md)"
+
+def validateParams() {
+    def allowed = ['ko', 'level4ec', 'eggnog', 'go', 'pfam', 'rxn']
+    def badGroups = regroupList() - allowed
+    if (badGroups) {
+        error "--humann_regroup: unknown ${badGroups.join(', ')}; choose from ${allowed.join(', ')}"
+    }
+    if (!(params.humann_units in ['cpm', 'relab'])) {
+        error "--humann_units must be cpm or relab, not '${params.humann_units}'"
+    }
+    if (!params.mpa_index.toString().contains(params.humann_mpa_family.toString())) {
+        error "--mpa_index ${params.mpa_index} is not a ${params.humann_mpa_family} index; HUMAnN 3.9 only " +
+              "accepts MetaPhlAn 4 profiles from ${params.humann_mpa_family} databases (see humann/README.md)"
+    }
 }
 
 include { GET_READS } from '../modules/reads'
@@ -220,7 +221,7 @@ process humann_merge {
 
     script:
     def u = params.humann_units
-    def regroupCmds = regroups.collect { g ->
+    def regroupCmds = regroupList().collect { g ->
         def how = g == 'rxn'
             ? "--groups uniref90_rxn"
             : "--custom ${params.humann_utility_db}/map_${g}_uniref90.txt.gz"
@@ -232,7 +233,7 @@ process humann_merge {
     """
     set -euo pipefail
     # Every regroup map must exist before the first table is joined.
-    for g in ${regroups.findAll { it != 'rxn' }.join(' ')}; do
+    for g in ${regroupList().findAll { it != 'rxn' }.join(' ')}; do
         m=${params.humann_utility_db}/map_\${g}_uniref90.txt.gz
         [ -f "\$m" ] || { echo "ERROR: regroup map \$m not found (--humann_utility_db)" >&2; exit 1; }
     done
@@ -253,7 +254,7 @@ process humann_merge {
 
     # Unstratified tables for differential abundance, stratified ones for contributors (lab SOP).
     mkdir split
-    for f in humann_genefamilies_${u}.tsv humann_pathabundance_${u}.tsv ${regroups.collect { "humann_${it}_${u}.tsv" }.join(' ')}; do
+    for f in humann_genefamilies_${u}.tsv humann_pathabundance_${u}.tsv ${regroupList().collect { "humann_${it}_${u}.tsv" }.join(' ')}; do
         humann_split_stratified_table -i "\$f" -o split
     done
 
@@ -271,7 +272,7 @@ process humann_merge {
         printf 'protein_database_files\\t%s\\n' "\$(ls ${params.humann_prot_db} | paste -sd,)"
         printf 'utility_mapping\\t%s\\n' "${params.humann_utility_db}"
         printf 'units\\t%s\\n' "${u}"
-        printf 'regroup\\t%s\\n' "${regroups.join(',')}"
+        printf 'regroup\\t%s\\n' "${regroupList().join(',')}"
         printf 'humann_opts\\t%s\\n' "${params.humann_opts}"
     } > humann_run_info.tsv
     """
@@ -309,11 +310,18 @@ process humann_qc {
 }
 
 workflow {
+    if (params.help) {
+        helpMessage()
+        exit 0
+    }
+    validateParams()
+
     // Reuse <data_dir>/preprocessed if it is there and was made the same way, otherwise preprocess here.
     GET_READS("humann.nf")
     reads = GET_READS.out.reads
 
-    def source, profiles
+    def source = null
+    def profiles = null
     if (params.metaphlan_profiles) {
         log.info "humann.nf: using MetaPhlAn profiles from ${params.metaphlan_profiles} (not running MetaPhlAn)"
         source = 'provided'

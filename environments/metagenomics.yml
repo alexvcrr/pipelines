@@ -10,32 +10,43 @@
 # which matters -- metabat2 is what used to make fastp 1.4.0 unresolvable, and without it the whole set
 # solves cleanly with fastp 1.4.0 for every pipeline.
 #
-# Five pins are deliberate; everything else is left to the solver so this stays readable and solves on any
+# These pins are deliberate; everything else is left to the solver so this stays readable and solves on any
 # platform. Each pin exists because the newest version is not the one these pipelines and databases expect:
 #
+#   python        3.12      the Python this set was solved and tested on (2026-12-21).
+#   humann        biobakery::3.9=py_0
+#                           taken from the biobakery channel, not bioconda. Both bioconda builds of 3.9
+#                           ship their own bin/bowtie2* (2.2.3) and bin/diamond (2.0.15) and overwrite the
+#                           real ones for every tool in the env, while conda still lists the current
+#                           versions; build _0 also wrongly declares "python >=3". The biobakery package is
+#                           pure Python with the same 3.9 code and uses the env's bowtie2 and diamond.
+#   pandas        >=2.2,<3  pandas 3 changes copy and string-dtype semantics the helper scripts were not
+#                           written for.
 #   eggnog-mapper <3.0.0a0  2.x is what the eggNOG v5 database is built for. Note the a0: without it,
 #                           "<3" still admits the 3.0.0b6 pre-release, because conda orders a pre-release
 #                           below its release.
-#   metaphlan     4.1.x     matches the mpa_vJun23_CHOCOPhlAnSGB_202403 index. Profiles built against
+#   metaphlan     4.1.1     matches the mpa_vJun23_CHOCOPhlAnSGB_202403 index. Profiles built against
 #                           different indexes must never be merged, so moving version means re-profiling.
+#                           4.1.1 rather than 4.1.2 because bioconda's humann 3.9 recipe caps metaphlan
+#                           below 4.1.2.
 #   humann        3.9       accepts MetaPhlAn 4 profiles only from vJun23 databases, i.e. the
-#                           metaphlan 4.1.x pin above, and expects ChocoPhlAn v201901_v31 + UniRef 201901b.
+#                           metaphlan 4.1.1 pin above, and expects ChocoPhlAn v201901_v31 + UniRef 201901b.
 #   salmon        1.x      2.x changed the index format; 1.x is what the gene_quant recipe was built on.
-#   nextflow      >=24.10   the DSL these pipelines use.
+#   nextflow      >=24.10   the DSL these pipelines use. The scripts and config also follow the strict
+#                           syntax that Nextflow 25.10+ enforces (stub suite checked on 24.10.5 and 26.10.8).
 #
-# Resolved versions at the time of writing, for reference rather than as a guarantee: fastp 1.4.0,
-# kraken2 2.17.2, bracken 3.1, krakentools 1.2.1, megahit 1.2.9, prodigal 2.6.3, mmseqs2 20.ae60e,
-# salmon 1.12.1, diamond 2.2.8, eggnog-mapper 2.1.13, metaphlan 4.1.2, cayman 0.13.0, multiqc 1.35, humann 3.9.
-# Adding humann 3.9 changed no other resolved version (checked with a dry-run solve, 2026-12-18).
-# Adding the analysis packages (numpy ... ipykernel, below) changed no other resolved version either
-# (dry-run solve, 2026-12-20): scipy 1.15.2, statsmodels 0.15.0, scikit-learn 1.7.2, scikit-bio 0.7.3,
-# matplotlib-base 3.8.4, seaborn 0.13.2, nbconvert 7.17.1, ipykernel 7.3.0.
+# Resolved versions at the time of writing (dry-run solve on python 3.12, 2026-12-21), for reference rather
+# than as a guarantee: fastp 1.4.0, kraken2 2.17.2, bracken 3.1, krakentools 1.2.1, megahit 1.2.10,
+# prodigal 2.6.3, mmseqs2 20.ae60e, salmon 1.11.4, diamond 2.2.8, eggnog-mapper 2.1.12, metaphlan 4.1.1,
+# humann 3.9 (biobakery py_0), cayman 0.13.0, multiqc 1.35, nextflow 26.10.8; numpy 2.5.5, pandas 2.3.3,
+# scipy 1.18.1, statsmodels 0.15.0, scikit-learn 1.10.0, scikit-bio 0.7.4, matplotlib-base 3.10.9,
+# seaborn 0.13.2.
 name: metagenomics
 channels:
   - bioconda
   - conda-forge
 dependencies:
-  - python=3.10
+  - python=3.12
   - nextflow>=24.10
   # preprocessing, shared by every pipeline
   - fastp
@@ -55,13 +66,13 @@ dependencies:
   - bwa                    # the GMGC10 catalogue index
   - samtools
   # metaphlan.nf
-  - metaphlan>=4.1,<4.2
+  - metaphlan=4.1.1
   - bowtie2
   # humann.nf (also uses metaphlan, bowtie2 and diamond above)
-  - humann=3.9
+  - biobakery::humann=3.9=py_0   # biobakery channel: see the humann pin above
   # reporting and the helper scripts
   - multiqc
-  - pandas
+  - pandas>=2.2,<3
   # analysis scripts and notebooks run downstream of the pipelines, so one env can serve whole projects
   - numpy
   - scipy

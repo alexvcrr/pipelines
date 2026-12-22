@@ -29,7 +29,9 @@ Otherwise `CAYMAN_FETCH_DB` pulls the catalogue and its CAZy annotation from
 [Zenodo record 10473258](https://zenodo.org/records/10473258) and verifies their checksums. The compute nodes need outbound network access for that step; if they do not have it, fetch
 the files somewhere that does and point `--db_record` at a local copy.
 
-`CAYMAN_INDEX` then builds a BWA index — roughly 18 GB and several hours, done once and reused.
+`CAYMAN_INDEX` then builds a BWA index — roughly 18 GB and several hours. The finished database is
+~21 GB: the index (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`), the 2.8 GB catalogue and a 0.1 GB annotation
+CSV. Build it once and reuse it with `--db_dir` from then on.
 
 **Per-substrate units** need a CAZy-family-to-substrate map, which is not published as a file. Build it
 from the Cayman paper's Supplementary Table 1:
@@ -48,7 +50,7 @@ libraries takes roughly a day. Set `--max_jobs` accordingly rather than discover
 ## Run
 
 `--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
-[Host reads](../README.md#host-reads).
+[Host reads](../preprocess/README.md#host-reads).
 
     nextflow run cayman/cayman.nf \\
         --data_dir=/path/to/study --host_index=$HOST --conda_env=$(conda info --base)/envs/metagenomics

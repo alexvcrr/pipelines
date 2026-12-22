@@ -72,25 +72,32 @@ made here and there come from the same MetaPhlAn.
 | `--humann_prot_db` | UniRef90 `201901b` DIAMOND folder (~36 GB) | `/proj/gibbons/refs/humann_chocophlan/uniref` |
 | `--humann_utility_db` | `utility_mapping` folder, for regrouping | `/proj/gibbons/refs/humann_chocophlan/utility_mapping` |
 
-Elsewhere, fetch the databases with `humann_databases --download chocophlan full <dir>`,
-`humann_databases --download uniref uniref90_diamond <dir>` and
-`humann_databases --download utility_mapping full <dir>`.
+Elsewhere, fetch them once (in the `metagenomics` env):
+
+    metaphlan --install --index mpa_vJun23_CHOCOPhlAnSGB_202403 --bowtie2db /path/to/mpa_db   # ~24 GB
+    humann_databases --download chocophlan full /path/to/humann_db                         # ~20 GB
+    humann_databases --download uniref uniref90_diamond /path/to/humann_db                 # ~36 GB
+    humann_databases --download utility_mapping full /path/to/humann_db
+
+Each command makes its own subfolder; pass those as `--humann_nuc_db`, `--humann_prot_db` and
+`--humann_utility_db`. The MetaPhlAn index has to be the one this HUMAnN release expects: see
+[Which HUMAnN goes with which MetaPhlAn database](#which-humann-goes-with-which-metaphlan-database).
 
 ## Run
 
 `--host_index` is required: `$HOST` is the host genome index prefix, or `none`. See
-[Host reads](../README.md#host-reads).
+[Host reads](../preprocess/README.md#host-reads).
 
-    sbatch run_nextflow_slurm.sh -s humann/humann.nf -e $MPA_ENV -q <queue> -- \
-        --data_dir=/path/to/study --host_index=$HOST --humann_env=$HUMANN_ENV
+    sbatch run_nextflow_slurm.sh -s humann/humann.nf -e $ENV -q <queue> -- \
+        --data_dir=/path/to/study --host_index=$HOST
 
 Reusing the profiles `metaphlan.nf` already made for the same study:
 
     ... --metaphlan_profiles=/path/to/study/metaphlan
 
-With an environment built from the repository's yml, leave out `--humann_env`. On this cluster, until the
-local `metagenomics` env is rebuilt, `$HUMANN_ENV` is the existing `mmmbp_env` (HUMAnN 3.9, DIAMOND 2.1.8, bowtie2 2.5.3), and
-`$MPA_ENV` is the env that made the lab's `metaphlan.nf` profiles (MetaPhlAn 4.1.1).
+With an environment built from the repository's yml, leave out `--humann_env`. On this cluster that is the
+`metagenomics` env (HUMAnN 3.9 from the biobakery channel, MetaPhlAn 4.1.1, DIAMOND 2.2.8, bowtie2 2.5.5); use
+`--humann_env` only to run HUMAnN from a different env.
 
 ## Options
 

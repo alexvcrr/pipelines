@@ -98,7 +98,7 @@ def main():
         sys.exit(1)
 
     with open(a.out, "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0]), delimiter="\t")
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]), delimiter="\t", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     print(f"{len(rows)} profile(s) checked: index {a.expect_index}, source {a.source}")
