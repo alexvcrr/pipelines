@@ -17,6 +17,8 @@ nextflow.enable.dsl = 2
 //   meteor_profile  meteor profile: normalised gene, species, module and annotation abundances
 // then meteor merge across samples, a QC table (read retention through every step plus Meteor's own mapping
 // rate and richness), and, with --meteor_strain, meteor strain per sample and meteor tree across samples.
+// With --meteor_resistance, meteor resistance per sample (variant calling on antibiotic-resistance genes and
+// resistance targets such as gyrA/parC) and meteor resistance_summary across samples.
 
 params.data_dir = "/proj/gibbons/data"
 params.fastq_dir = "${params.data_dir}/fastq"
@@ -41,6 +43,14 @@ params.meteor_merge_genes = false      // also merge the gene abundance table (l
 params.meteor_strain = false           // keep marker-gene alignments, then meteor strain + meteor tree
 params.meteor_strain_opts = ""         // extra arguments for meteor strain, passed as-is
 params.meteor_tree_opts = ""           // extra arguments for meteor tree, passed as-is (e.g. --ind file)
+params.meteor_resistance = false       // keep resistance-gene alignments, then meteor resistance + resistance_summary
+params.meteor_res_min_depth = 10       // meteor resistance -p: minimum read depth of a site (tool default)
+params.meteor_res_min_alt = 3          // meteor resistance -a: minimum reads carrying a variant allele (tool default)
+params.meteor_res_min_freq = 0.10      // meteor resistance -f: minimum minor-allele frequency (tool default)
+params.meteor_res_min_gene_cov = 0.8   // meteor resistance -c: share of a gene covered at min depth (tool default)
+params.meteor_res_base_quality = 20    // meteor resistance -q: minimum base quality (tool default)
+params.meteor_res_trees = false        // resistance_summary --trees: one tree per resistance gene
+params.meteor_res_summary_opts = ""    // extra arguments for meteor resistance_summary, passed as-is (e.g. -m 4 --gtr)
 
 params.single_end = false
 params.threads = 12
@@ -100,6 +110,14 @@ def helpMessage() {
       --meteor_strain [bool]        Strain profiling and per-species trees. Default false.
       --meteor_strain_opts [str]    Extra arguments for meteor strain.
       --meteor_tree_opts [str]      Extra arguments for meteor tree.
+      --meteor_resistance [bool]    Variant calling on resistance genes and targets. Default false.
+      --meteor_res_min_depth [int]  meteor resistance -p. Default 10.
+      --meteor_res_min_alt [int]    meteor resistance -a. Default 3.
+      --meteor_res_min_freq [float] meteor resistance -f. Default 0.10.
+      --meteor_res_min_gene_cov [f] meteor resistance -c. Default 0.8.
+      --meteor_res_base_quality [n] meteor resistance -q. Default 20.
+      --meteor_res_trees [bool]     resistance_summary --trees. Default false.
+      --meteor_res_summary_opts [s] Extra arguments for meteor resistance_summary.
 
     Host removal:
       --host_index [str]            REQUIRED. bowtie2 index prefix of the host genome, or "none".
@@ -223,7 +241,8 @@ process meteor_map {
           "ln -s \"\$(readlink -f ${reads[1]})\" fq_in/${id}_R2.fastq.gz"
     def paired = params.single_end ? "" : "-p"
     def identity = params.meteor_identity != "" ? "--id ${params.meteor_identity}" : ""
-    def keep = params.meteor_strain ? "--kf" : ""
+    // --kr keeps the resistance-gene alignments and implies --kf (marker genes, for strain)
+    def keep = params.meteor_resistance ? "--kr" : (params.meteor_strain ? "--kf" : "")
     """
     set -euo pipefail
     mkdir fq_in
@@ -316,6 +335,16 @@ process meteor_merge {
         printf 'msp_filter\\t%s\\n' "${params.meteor_msp_filter ?: 'auto'}"
         printf 'completeness\\t%s\\n' "${params.meteor_completeness}"
         printf 'strain\\t%s\\n' "${params.meteor_strain}"
+        printf 'resistance\\t%s\\n' "${params.meteor_resistance}"
+        if [ "${params.meteor_resistance}" = "true" ]; then
+            printf 'res_min_depth\\t%s\\n' "${params.meteor_res_min_depth}"
+            printf 'res_min_alt\\t%s\\n' "${params.meteor_res_min_alt}"
+            printf 'res_min_freq\\t%s\\n' "${params.meteor_res_min_freq}"
+            printf 'res_min_gene_cov\\t%s\\n' "${params.meteor_res_min_gene_cov}"
+            printf 'res_base_quality\\t%s\\n' "${params.meteor_res_base_quality}"
+            printf 'res_trees\\t%s\\n' "${params.meteor_res_trees}"
+            printf 'res_summary_opts\\t%s\\n' "${params.meteor_res_summary_opts}"
+        fi
     } > meteor_run_info.tsv
     """
 
@@ -344,6 +373,8 @@ process meteor_strain {
 
     script:
     """
+    set -euo pipefail
+    mkdir -p tmp    # meteor strain makes its temporary folder inside --tmp, which must already exist
     meteor strain -i ${mapped} -r ${params.meteor_ref} -o strain -t ${task.cpus} \\
         --core_size ${params.meteor_core_size} --tmp tmp ${params.meteor_strain_opts}
     rm -rf tmp
@@ -370,6 +401,8 @@ process meteor_tree {
 
     script:
     """
+    set -euo pipefail
+    mkdir -p tmp
     meteor tree -i strain -r ${params.meteor_ref} -o tree -t ${task.cpus} --tmp tmp ${params.meteor_tree_opts}
     rm -rf tmp
     """
@@ -377,6 +410,68 @@ process meteor_tree {
     stub:
     """
     mkdir tree
+    """
+}
+
+process meteor_resistance {
+    tag "$id"
+    conda params.meteor_env
+    cpus { params.threads as int }
+    memory { 16.GB * task.attempt }
+    time   { 8.h * task.attempt }
+    publishDir "${params.data_dir}/${params.pipeline_outdir}", mode: params.publish_mode, overwrite: true
+
+    input:
+    tuple val(id), path(mapped)          // mapped with --kr (meteor_map does this when --meteor_resistance is set)
+
+    output:
+    path "resistance/${id}"
+
+    script:
+    """
+    set -euo pipefail
+    mkdir -p tmp
+    meteor resistance -i ${mapped} -r ${params.meteor_ref} -o resistance -t ${task.cpus} \\
+        -p ${params.meteor_res_min_depth} -a ${params.meteor_res_min_alt} -f ${params.meteor_res_min_freq} \\
+        -c ${params.meteor_res_min_gene_cov} -q ${params.meteor_res_base_quality} \\
+        --core_size ${params.meteor_core_size} --tmp tmp
+    [ -d resistance/${id} ] || { echo "ERROR: meteor resistance did not write resistance/${id}; it made: \$(ls resistance)" >&2; exit 1; }
+    rm -rf tmp
+    """
+
+    stub:
+    """
+    mkdir -p resistance/${id}
+    """
+}
+
+process meteor_resistance_summary {
+    conda params.meteor_env
+    cpus { params.threads as int }
+    memory { 16.GB * task.attempt }
+    time   { 8.h * task.attempt }
+    publishDir "${params.data_dir}/${params.pipeline_outdir}", mode: params.publish_mode, overwrite: true
+
+    input:
+    path samples, stageAs: 'resistance/*'
+
+    output:
+    path "resistance_summary"
+
+    script:
+    def trees = params.meteor_res_trees ? "--trees" : ""
+    """
+    set -euo pipefail
+    mkdir -p tmp
+    meteor resistance_summary -i resistance -o resistance_summary -p meteor -t ${task.cpus} --tmp tmp \\
+        ${trees} ${params.meteor_res_summary_opts}
+    rm -rf tmp
+    """
+
+    stub:
+    """
+    mkdir resistance_summary
+    touch resistance_summary/meteor_stub.tsv
     """
 }
 
@@ -456,6 +551,11 @@ workflow {
     if (params.meteor_strain) {
         strains = meteor_strain(mapped)
         meteor_tree(strains.collect())
+    }
+
+    if (params.meteor_resistance) {
+        res = meteor_resistance(mapped)
+        meteor_resistance_summary(res.collect())
     }
 
     // QC: everything per sample in one folder; host stats are absent with --host_index=none.

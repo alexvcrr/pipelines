@@ -9,7 +9,10 @@ PMID 41199348). Reads are mapped to an environment-specific gene catalogue, and 
 - KEGG orthologs and modules (GMM, GBM, KEGG and MetaCyc modules, with completeness per species);
 - CAZymes (dbCAN) and antibiotic-resistance genes (ResFinder, ResFinderFG, MUSTARD);
 - optionally, strains: a consensus of each species' marker genes per sample, then a tree per species
-  across samples.
+  across samples;
+- optionally, resistance variants: variant calling on antibiotic-resistance genes and on the targets where
+  resistance comes from point mutations (gyrA, gyrB, parC, parE, rpoB and others), per sample and merged,
+  with a tree per resistance gene if asked.
 
 Functional, CAZyme and resistance tables need a **complete** catalogue, not the taxonomy-only `--fast`
 version. The pipeline reads the catalogue type at launch and warns if it is not complete.
@@ -30,6 +33,9 @@ version. The pipeline reads the catalogue type at launch and warns if it is not 
    parameters).
 6. `meteor_qc`: `meteor_sample_qc.tsv`, read retention through every step next to Meteor2's own QC.
 7. With `--meteor_strain`: `meteor strain` per sample, then `meteor tree` across samples.
+   With `--meteor_resistance`: `meteor resistance` per sample, then `meteor resistance_summary` across
+   samples (`--meteor_res_trees` adds a tree per resistance gene). Either option makes `meteor_map` keep the
+   alignments it needs (`--kf` for strain; `--kr`, which includes `--kf`, for resistance).
 8. MultiQC: the fastp reports, plus Meteor2's own MultiQC sections (mapped reads, richness, phyla).
 
 ## Environment
@@ -68,8 +74,18 @@ sizes (2026-12): `hs_10_4_gut` 19 GB (12.7 GB download; 1,990 MSPs, GTDB r232, K
 13 GB (1,252 MSPs). Record a checksum list once unpacked, e.g.
 `find hs_10_4_gut -type f | sort | xargs sha256sum > hs_10_4_gut.sha256`.
 
-Resources seen for one sample (775k read pairs) against `hs_10_4_gut`: `meteor_map` 22 GB peak memory
-(the index; it grows little with depth), 4 min on 12 cpus; `meteor_profile` 4.6 GB, 11 min on one core.
+Resources seen (2026-12, 12 cpus for the multi-threaded steps):
+
+| Step | 4 human samples, 70–110 M reads into Meteor2, `hs_10_4_gut` | 2 mouse samples, ~21 M reads, `mm_5_0_gut` |
+|---|---|---|
+| `meteor_map` | 22.7 GB, 2.5–3.8 h | 12.5 GB, 25 min |
+| `meteor_profile` | 4.8 GB, 5–11 min | 4.0 GB, 4 min |
+| `meteor_strain` | 11 GB, 6–7 min | 8.4 GB, 3 min |
+| `meteor_resistance` | 8.9 GB, 4–5 min | 6.8 GB, 2–3 min |
+| `meteor_merge`, `meteor_tree`, `meteor_resistance_summary` | under 5 GB, under a minute | under 5 GB, under a minute |
+
+Mapping memory is the catalogue index and does not grow with depth; mapping time does. Strain trees were
+built from as few as 2 samples (15 species trees for the mouse pair).
 
 ## Parameters
 
@@ -92,6 +108,14 @@ Every Meteor2 setting is exposed, with Meteor2's own default unless noted:
 | `--meteor_merge_genes` | false | `merge -g` (one row per catalogue gene: large) |
 | `--meteor_strain` | false | `mapping --kf`, then `strain` and `tree` |
 | `--meteor_strain_opts`, `--meteor_tree_opts` | | passed as-is, e.g. `--ind individuals.tsv` for `tree` |
+| `--meteor_resistance` | false | `mapping --kr`, then `resistance` and `resistance_summary` |
+| `--meteor_res_min_depth` | 10 | `resistance -p`: minimum read depth of a site |
+| `--meteor_res_min_alt` | 3 | `resistance -a`: minimum reads carrying a variant allele |
+| `--meteor_res_min_freq` | 0.10 | `resistance -f`: minimum minor-allele frequency |
+| `--meteor_res_min_gene_cov` | 0.8 | `resistance -c`: share of a gene covered at the minimum depth for it to be interpretable |
+| `--meteor_res_base_quality` | 20 | `resistance -q`: minimum base quality |
+| `--meteor_res_trees` | false | `resistance_summary --trees`: one tree per resistance gene interpretable in enough samples |
+| `--meteor_res_summary_opts` | | passed as-is to `resistance_summary`, e.g. `-m 4 --gtr` |
 
 ## Outputs
 
@@ -102,9 +126,11 @@ Under `<data_dir>/meteor/`:
 | `merged/` | `meteor merge` output: species (MSP) abundances and taxonomy, the MetaPhlAn-style table, functional and module tables, Meteor2's per-sample QC (`meteor_qc.tsv`) and MultiQC sections |
 | `meteor_sample_qc.tsv` | per sample: reads before/after fastp, host reads removed, reads removed by the length filter, reads into Meteor2, then Meteor2's QC columns (mapped reads, mapping rate, MSP richness...) |
 | `meteor_run_info.tsv` | Meteor2 and bowtie2 versions, the catalogue (name, date, type), and every parameter above |
-| `mapping/<sample>/` | raw gene counts per sample; with `--meteor_strain`, the marker-gene alignments too |
+| `mapping/<sample>/` | raw gene counts per sample; with `--meteor_strain` or `--meteor_resistance`, the kept alignments too |
 | `profiles/<sample>/` | per-sample abundance tables, the input to `merge` |
-| `strain/`, `tree/` | with `--meteor_strain` |
+| `strain/`, `tree/` | with `--meteor_strain`: per-sample variants and marker-gene consensus per species; per-species alignments, distances and trees |
+| `resistance/<sample>/` | with `--meteor_resistance`: per-sample resistance calls, positions and consensus sequences |
+| `resistance_summary/` | merged resistance tables (`meteor_resistance*.tsv`: calls, genes, interpretable genes, positions, major/minor variants per kb) and, with `--meteor_res_trees`, `meteor_resistance_trees/` |
 | `multiqc_report.html` | |
 | `used_preprocessing.json` | which preprocessed reads were reused, and the check that they match |
 
@@ -113,5 +139,5 @@ rate can be judged before analysis.
 
 ## Tests
 
-    bash tests/stub_test.sh meteor        # wiring, including --meteor_strain and --meteor_min_length=0
+    bash tests/stub_test.sh meteor        # wiring, including strain, resistance and --meteor_min_length=0
     bash tests/test_meteor_scripts.sh     # meteor_qc.py on synthetic files

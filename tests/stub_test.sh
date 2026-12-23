@@ -165,20 +165,20 @@ else
     echo "FAIL (ran without a valid --meteor_ref)"; fail=1
 fi
 
-# meteor.nf with strain profiling on, and with the length filter off: both wirings must bind.
+# meteor.nf with strain and resistance on, and with the length filter off: both wirings must bind.
 printf '%-12s ' "meteor opts"
 d="$WORK/meteor_opts"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
 log1=$(cd "$d" && nextflow run "$REPO/meteor/meteor.nf" -stub-run --data_dir="$d" --host_index=none \
-         --meteor_ref="$WORK/meteor_ref" --meteor_strain=true 2>&1)
+         --meteor_ref="$WORK/meteor_ref" --meteor_strain=true --meteor_resistance=true 2>&1)
 log2=$(cd "$d" && nextflow run "$REPO/meteor/meteor.nf" -stub-run --data_dir="$d" --host_index=none \
          --meteor_ref="$WORK/meteor_ref" --meteor_min_length=0 2>&1)
 if grep -qE 'ERROR|Caused by' <<< "$log1$log2"; then
     echo "FAIL"; grep -E 'ERROR ~|Caused by' -A3 <<< "$log1$log2" | sed 's/^/    /' | head -8; fail=1
-elif ! grep -q 'meteor_tree' <<< "$log1" || grep -q 'length_filter' <<< "$log2" \
-        || [[ ! -f "$d/meteor/meteor_sample_qc.tsv" ]]; then
-    echo "FAIL (strain/tree did not run, the length filter ran when off, or no QC table)"; fail=1
+elif ! grep -q 'meteor_tree' <<< "$log1" || ! grep -q 'meteor_resistance_summary' <<< "$log1" \
+        || grep -q 'length_filter' <<< "$log2" || [[ ! -f "$d/meteor/meteor_sample_qc.tsv" ]]; then
+    echo "FAIL (strain/tree or resistance did not run, the length filter ran when off, or no QC table)"; fail=1
 else
-    echo "ok (strain + tree; no length filter)"
+    echo "ok (strain + tree, resistance; no length filter)"
 fi
 
 # The stub runs above use the local executor, so they never evaluate the slurm profile -- which is where
