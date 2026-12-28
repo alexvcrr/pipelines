@@ -50,16 +50,25 @@ Low-memory annotation, single-end reads:
 `--megahit_scratch=true` runs the assembly on node-local disk, which is worth it when the shared
 filesystem is the bottleneck — it needs free space in the node's `$TMPDIR`.
 
-## Older CPUs: cluster_proteins exits 132
+## Older CPUs: megahit and cluster_proteins exit 132
 
-The MMseqs2 build in the conda environment needs AVX2. On a CPU without it, `cluster_proteins` dies with
-`Illegal instruction`, exit status 132 (SIGILL), after assembly, gene calling and quantification have all
-succeeded, which looks like a pipeline bug but is not one. On this cluster the glados nodes (Xeon E5645, no
-AVX) fail this way and moneta (AVX2) does not. Send only that step to a capable node with a `-c` config:
+Two tools in the conda environment need a CPU with AVX2: MEGAHIT 1.2.10 (`megahit`, the first step) and
+MMseqs2 (`cluster_proteins`). On a CPU without it they die with `Illegal instruction`, exit status 132
+(SIGILL). For `megahit` the log shows an `AssertionError` from `megahit_core dumpversion`, and all three
+`megahit_core` builds fail the same way, so MEGAHIT's own `--no-hw-accel` fallback does not help. Neither
+failure is a pipeline bug. MEGAHIT 1.2.9 ran on CPUs without AVX2.
+
+On this cluster the glados nodes (Xeon E5645, no AVX) fail this way, and moneta and ranish1 (AVX2) do not.
+Send those two steps to capable nodes with a `-c` config. If your Slurm marks AVX2 nodes with a feature,
+a constraint picks up every such node:
 
     process {
-        withName: cluster_proteins { clusterOptions = '--nodelist=moneta' }
+        withName: 'megahit|cluster_proteins' { clusterOptions = '--constraint=avx2' }
     }
+
+Otherwise name the nodes, e.g. `clusterOptions = '--nodelist=moneta'`. A constraint replaces any
+`clusterOptions` set elsewhere (such as `--account`), so repeat those in the same string. Check that the
+nodes have the memory these steps request (64 GB by default for both).
 
 ## Reusing preprocessed reads
 
