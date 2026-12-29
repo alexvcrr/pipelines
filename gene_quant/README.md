@@ -50,25 +50,25 @@ Low-memory annotation, single-end reads:
 `--megahit_scratch=true` runs the assembly on node-local disk, which is worth it when the shared
 filesystem is the bottleneck — it needs free space in the node's `$TMPDIR`.
 
-## Older CPUs: megahit and cluster_proteins exit 132
+## Older CPUs: megahit, cluster_proteins and map_and_count exit 132
 
-Two tools in the conda environment need a CPU with AVX2: MEGAHIT 1.2.10 (`megahit`, the first step) and
-MMseqs2 (`cluster_proteins`). On a CPU without it they die with `Illegal instruction`, exit status 132
-(SIGILL). For `megahit` the log shows an `AssertionError` from `megahit_core dumpversion`, and all three
+Three tools in the conda environment need a CPU with AVX2: MEGAHIT 1.2.10 (`megahit`, the first step),
+MMseqs2 (`cluster_proteins`) and Salmon 1.12.1 (`map_and_count`). On a CPU without it they die with
+`Illegal instruction`, exit status 132 (SIGILL). For `megahit` the log shows an `AssertionError` from `megahit_core dumpversion`, and all three
 `megahit_core` builds fail the same way, so MEGAHIT's own `--no-hw-accel` fallback does not help. Neither
-failure is a pipeline bug. MEGAHIT 1.2.9 ran on CPUs without AVX2.
+failure is a pipeline bug. MEGAHIT 1.2.9 and Salmon 1.10.3 ran on CPUs without AVX2.
 
 On this cluster the glados nodes (Xeon E5645, no AVX) fail this way, and moneta and ranish1 (AVX2) do not.
-Send those two steps to capable nodes with a `-c` config. If your Slurm marks AVX2 nodes with a feature,
+Send those three steps to capable nodes with a `-c` config. If your Slurm marks AVX2 nodes with a feature,
 a constraint picks up every such node:
 
     process {
-        withName: 'megahit|cluster_proteins' { clusterOptions = '--constraint=avx2' }
+        withName: 'megahit|cluster_proteins|map_and_count' { clusterOptions = '--constraint=avx2' }
     }
 
 Otherwise name the nodes, e.g. `clusterOptions = '--nodelist=moneta'`. A constraint replaces any
 `clusterOptions` set elsewhere (such as `--account`), so repeat those in the same string. Check that the
-nodes have the memory these steps request (64 GB by default for both).
+nodes have the memory these steps request (64 GB by default for `megahit` and `cluster_proteins`).
 
 ## Reusing preprocessed reads
 
