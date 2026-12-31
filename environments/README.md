@@ -59,54 +59,86 @@ else runs in the metagenomics env.
 
 ## qiime2.yml
 
-QIIME 2 for `amplicon_16s/amplicon_16s.nf`, pinned to release **2024.5**, the release the pipeline was
-written against. A separate environment because QIIME 2 pins its own Python (3.9) and its own
-numpy/pandas/scikit-learn stack, which `metagenomics.yml` deliberately avoids — the same reason
-`meteor.yml` is separate.
+QIIME 2 for `amplicon_16s/amplicon_16s.nf`, release **2024.5** — the release the pipeline was written
+against, and the release the classifier must also match. A separate environment because QIIME 2 pins its
+own Python (3.9) and its own numpy/pandas/scikit-learn stack, which `metagenomics.yml` deliberately
+avoids — the same reason `meteor.yml` is separate.
 
-    conda env create -p /path/to/envs/qiime2 -f environments/qiime2.yml
+    conda env create -n qiime2 -f environments/qiime2.yml
     --conda_env=/path/to/envs/qiime2
 
 Unlike `meteor.yml`, this one **includes Nextflow**, so it is the only environment needed to run the 16S
 pipeline: the two pipeline families stay independent rather than sharing a launcher. The cost is a second
-Nextflow and JDK copy on disk.
+Nextflow and JDK copy on disk. That one line is the only edit to an otherwise verbatim upstream file.
 
-### Only what the pipeline invokes
+### Verify it — the installer's exit code is not the check
 
-The official amplicon distribution for 2024.5 is 726 packages and ships 25 q2 plugins. `amplicon_16s.nf`
-reaches six of them, so this file names those and lets conda solve the rest. The 15 left out are
-`q2-alignment`, `q2-composition`, `q2-cutadapt`, `q2-deblur`, `q2-diversity`, `q2-diversity-lib`,
-`q2-emperor`, `q2-fragment-insertion`, `q2-longitudinal`, `q2-mystery-stew`, `q2-phylogeny`,
-`q2-quality-control`, `q2-quality-filter`, `q2-sample-classifier` and `q2-vsearch` — which also drops
-iqtree, raxml, fasttree, mafft, vsearch, SEPP and its JVM, the Emperor/Empress browser bundles, and the
-ANCOM-BC / mia / phyloseq / decontam Bioconductor stack.
+**Run this after creating the environment, and do not trust the environment until it exits 0.** A
+hand-pruned version of this file (see below) installed cleanly, reported `EXIT=0`, and was dead on
+arrival. `conda` tells you it installed what it solved, not that the result can import itself.
 
-| Keep | Why it is load-bearing |
-|---|---|
-| `qiime2`, `q2cli`, `q2templates` | Framework, CLI, and the templates that render every `.qzv` published. |
-| `q2-types`, `q2-feature-table`, `q2-metadata`, `q2-taxa` | The semantic types passed between steps. |
-| `q2-demux` | `demux summarize` — the quality profiles `--trunc_len_f/r` are read from. |
-| `q2-dada2` | `denoise-paired`. Wraps the R package, so `r-base` and `bioconductor-dada2` come with it. |
-| `q2-feature-classifier` | `classify-sklearn`. |
-| `biom-format` | `biom convert` in the export step, called directly rather than through a plugin. |
-| `nextflow` | The launcher (see above). |
+    conda run -n qiime2 qiime info                                   || echo FAIL
+    conda run -n qiime2 qiime dada2 denoise-paired --help    > /dev/null || echo FAIL
+    conda run -n qiime2 qiime dada2 denoise-single --help    > /dev/null || echo FAIL
+    conda run -n qiime2 qiime feature-classifier classify-sklearn --help > /dev/null || echo FAIL
+    conda run -n qiime2 qiime demux summarize --help         > /dev/null || echo FAIL
+    conda run -n qiime2 biom --version
+    conda run -n qiime2 nextflow -version
 
-**What is not prunable:** `q2-dada2`'s R and Bioconductor tail (Biostrings, BiocGenerics, IRanges, rhdf5,
-DelayedArray) is most of what remains, and removing any of it breaks `denoise-paired` at run time rather
-than at env-creation time. Audited 2026-12-30 against every command the pipeline invokes: `qiime` and
-`biom` are the only external tools; everything else is coreutils or Python standard library.
+These are exactly the actions `amplicon_16s.nf` invokes, so a green run of this is the environment
+agreeing to do the pipeline's work, not merely existing. `qiime info` is the load-bearing one: it builds
+the plugin manager, which is where a mis-solved dependency actually surfaces.
 
-### If this subset will not solve
+### Why this is upstream's file and not a short dependency list
 
-Fall back to the official distribution, which is the only configuration QIIME upstream tests:
+`amplicon_16s.nf` reaches six of the 25 q2 plugins in the amplicon distribution, so the obvious file is a
+short one naming those six and letting conda solve the rest. **That was built and tested on 2026-12-30,
+and it does not work.** It solved to 405 packages against 719, installed, returned `EXIT=0`, and then:
 
-    curl -sSLO https://raw.githubusercontent.com/qiime2/distributions/dev/2024.5/amplicon/released/qiime2-amplicon-ubuntu-latest-conda.yml
+    $ qiime info
+    ImportError: cannot import name 'Self' from 'typing'
 
-Note that upstream republishes that path as dependencies are rebuilt, so it is not a fixed target.
-Measured 2026-12-30, an environment created from an earlier snapshot of it differed from the current file
-in **132 package versions**, with 10 packages absent and 3 extra — while every q2 plugin but `qiime2` core
-still matched. "Install QIIME 2 2024.5" is therefore not by itself a reproducible instruction, which is the
-other reason this file names its dependencies explicitly.
+`flufl.lock 10.0.0` requires Python 3.11+ and is packaged `noarch: python` with a constraint loose enough
+to be admitted into a 3.9 environment, so the solver legally chose it over the `8.1.0` that 2024.5 was
+tested with. It was not an isolated slip: **47 shared packages had moved a major version** against a
+known-good 2024.5 environment — `urllib3` 1.26 → 2.5, `paramiko` 3.4 → 4.0, `setuptools` 70 → 80 (which
+removes `pkg_resources`), `patsy` 0.5 → 1.0, `psutil` 5.9 → 7.0. `flufl.lock` was just the first one
+reached by an `import`.
 
-To move to another QIIME 2 release, change every pin together. QIIME plugins are versioned as a release and
-mixing versions across them is not supported.
+The reason is structural, not bad luck. **QIIME 2 is released as a set**, solved and tested as a whole and
+published fully pinned. Naming 12 dependencies leaves ~390 transitive ones to the solver, which picks
+newest-compatible as of the day you build — here, 18 months after 2024.5 shipped. Pinning `flufl.lock`
+would have been whack-a-mole against the other 46; the correct fix is upstream's own solve.
+
+Pruning also bought very little. 405 packages against 719 sounds large, but on disk it was **4.6 G against
+4.9 G — 6%** — because the bulk is `q2-dada2`'s R/Bioconductor tail (Biostrings, BiocGenerics, IRanges,
+rhdf5, DelayedArray), which is load-bearing and cannot be pruned. The release-set guarantee was traded for
+6% of disk.
+
+So this file is
+`https://data.qiime2.org/distro/amplicon/qiime2-amplicon-2024.5-py39-linux-conda.yml`
+verbatim, plus `nextflow`. All 726 dependencies are pinned exactly, `python=3.9.19` and `qiime2=2024.5.1`
+included. That URL is release-specific and stable, unlike the `ubuntu-latest` path, which upstream
+republishes as dependencies are rebuilt: measured 2026-12-30, an environment created from an earlier
+snapshot of `ubuntu-latest` differed from the then-current file in **132 package versions**. "Install QIIME
+2 2024.5" is only a reproducible instruction if you say which file.
+
+### What comes along unused
+
+The distribution ships 15 plugins the pipeline never calls — `q2-alignment`, `q2-composition`,
+`q2-cutadapt`, `q2-deblur`, `q2-diversity`, `q2-diversity-lib`, `q2-emperor`, `q2-fragment-insertion`,
+`q2-longitudinal`, `q2-mystery-stew`, `q2-phylogeny`, `q2-quality-control`, `q2-quality-filter`,
+`q2-sample-classifier`, `q2-vsearch` — and with them iqtree, raxml, fasttree, mafft, vsearch, SEPP and its
+JVM, the Emperor/Empress browser bundles, and the ANCOM-BC / mia / phyloseq / decontam Bioconductor stack.
+They are kept deliberately. They are also most of what you would reach for when extending the pipeline
+(a phylogeny for UniFrac, `q2-cutadapt` for untrimmed primers, `q2-quality-filter` before Deblur), so the
+unused set is better understood as headroom than as waste.
+
+### Moving to another QIIME 2 release
+
+Replace this file with that release's own amplicon file from
+<https://data.qiime2.org/distro/amplicon/> and re-add the `nextflow` line. Do not hand-edit versions and
+do not move plugins independently: QIIME plugins are versioned as a release and mixing versions across
+them is unsupported. Then re-run the smoke test above, and check that the classifier still matches the
+release — a classifier pickled under a different scikit-learn may refuse to load or, worse, warn and
+carry on.

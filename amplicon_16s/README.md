@@ -43,6 +43,43 @@ first:
 
 then read `qiime/demux-summary.qzv` and pass the values with the reason recorded.
 
+## Getting a classifier
+
+Classifier artifacts are **not in this repo** and should not be: they run from tens to hundreds of MB
+(the one this pipeline was developed against is 26 MB compressed and 2.2 GB unpacked). Get one, or
+build one.
+
+**Pre-trained.** QIIME 2 publishes classifiers for common regions on its data-resources page:
+<https://resources.qiime2.org> (linked from <https://docs.qiime2.org> → Data resources). Match the
+QIIME 2 release as well as the region — a classifier pickled by a different scikit-learn than the one
+doing the classifying will either refuse to load or warn and behave unpredictably.
+
+**Build one for your region**, which is the only option if your primers are unusual:
+
+```
+qiime feature-classifier extract-reads \
+    --i-sequences ref-seqs.qza --p-f-primer <FWD> --p-r-primer <REV> \
+    --o-reads ref-seqs-region.qza
+qiime feature-classifier fit-classifier-naive-bayes \
+    --i-reference-reads ref-seqs-region.qza \
+    --i-reference-taxonomy ref-tax.qza --o-classifier classifier.qza
+```
+
+RESCRIPt (<https://github.com/bokulich-lab/RESCRIPt>) fetches and curates the reference set first;
+`rescript get-ncbi-data --p-query '33175[BioProject] OR 33317[BioProject]'` pulls the NCBI RefSeq
+Targeted Loci 16S set, and SILVA and GTDB have their own documented routes.
+
+**Check what you already have.** A `.qza` is a zip, and its provenance records the primers it was
+built with — so the region can be read off an artifact rather than guessed from its filename, which
+is worth doing before trusting either:
+
+```
+unzip -p classifier.qza '*/provenance/artifacts/*/action/action.yaml' | grep -E 'f_primer|r_primer'
+```
+
+If that prints nothing, check `*/provenance/action/action.yaml` for the top-level action and follow
+its `inputs:` uuids. Filenames lie; provenance does not.
+
 ## Primers
 
 `--trim_left_f` / `--trim_left_r` default to **0**, meaning the reads arrive with primers already
