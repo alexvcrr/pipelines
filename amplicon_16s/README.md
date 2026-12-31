@@ -96,8 +96,19 @@ sbatch -p <queue> run_nextflow_slurm.sh -s amplicon_16s/amplicon_16s.nf \
 
 `-e` is the conda environment holding QIIME 2; this repo supplies it to every process through
 `process.conda` in the root `nextflow.config`, so no per-process `conda` directive is needed (same
-as the other pipelines here). A QIIME 2 *amplicon distribution* environment provides everything
-used: `qiime tools`, `qiime demux`, `qiime dada2`, `qiime feature-classifier`, and `biom`.
+as the other pipelines here).
+
+Create it from [`environments/qiime2.yml`](../environments/qiime2.yml), which is pinned to QIIME 2
+2024.5 and carries only the plugins this pipeline reaches, plus Nextflow so the environment is
+self-sufficient:
+
+```
+conda env create -p /path/to/envs/qiime2 -f environments/qiime2.yml
+```
+
+See [environments/README.md](../environments/README.md#qiime2yml) for what was left out and why, and
+for the official full distribution to fall back to if the subset will not solve. The commands used
+are `qiime tools`, `qiime demux`, `qiime dada2`, `qiime feature-classifier` and `biom`.
 
 ## Outputs
 

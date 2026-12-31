@@ -1,0 +1,90 @@
+# QIIME 2 for amplicon_16s/amplicon_16s.nf, pinned to release 2024.5.
+#
+#   conda env create -p /path/to/envs/qiime2 -f environments/qiime2.yml
+#   --conda_env=/path/to/envs/qiime2
+#
+# A separate environment because QIIME 2 pins its own Python (3.9) and its own
+# numpy/pandas/scikit-learn stack, which metagenomics.yml deliberately does not use -- the same
+# reason meteor.yml is separate.
+#
+# Unlike meteor.yml, this one DOES include Nextflow. That is deliberate, not an oversight.
+# meteor.nf runs its non-meteor steps in the metagenomics env and so has a launcher there either
+# way, whereas amplicon_16s.nf has no step outside QIIME. Shipping Nextflow here keeps the 16S
+# pipeline independent of the metagenomics env entirely -- one environment to create, nothing
+# shared -- at the cost of a second Nextflow and JDK copy on disk. Independence was preferred to a
+# shared launcher, so the two pipelines follow the same conventions without depending on each other.
+#
+# QIIME 2 plugins are versioned together as a release. Every pin below moves as a set or not at all;
+# mixing versions across plugins is not a supported configuration.
+#
+# ONLY WHAT THE PIPELINE INVOKES
+# ------------------------------
+# The official amplicon distribution for 2024.5 is 726 packages and ships 25 q2 plugins. This
+# pipeline reaches six of them. The other 15 are not callable from any step in amplicon_16s.nf:
+#
+#   q2-alignment  q2-composition  q2-cutadapt  q2-deblur  q2-diversity  q2-diversity-lib
+#   q2-emperor  q2-fragment-insertion  q2-longitudinal  q2-mystery-stew  q2-phylogeny
+#   q2-quality-control  q2-quality-filter  q2-sample-classifier  q2-vsearch
+#
+# Leaving them out also leaves out their tools: iqtree, raxml, fasttree and mafft (phylogeny and
+# alignment), vsearch, SEPP and its JVM (fragment-insertion), the Emperor and Empress browser
+# bundles, and the ANCOM-BC / mia / phyloseq / decontam / DirichletMultinomial Bioconductor stack
+# that belongs to q2-composition and q2-diversity.
+#
+# WHAT IS NOT PRUNABLE: q2-dada2 wraps the R package, so r-base, bioconductor-dada2 and its
+# dependency tail (Biostrings, BiocGenerics, IRanges, rhdf5, DelayedArray and the rest) are
+# load-bearing for denoising. They are most of what remains, and removing any of them breaks
+# `denoise-paired` at run time rather than at env-creation time.
+#
+# This is a named-dependency list, like metagenomics.yml and meteor.yml, not an edited copy of
+# QIIME's solved file: deleting lines from a fully-pinned solve leaves it internally inconsistent,
+# so conda would either fail or quietly resolve something else. Here conda solves the subset itself
+# against the same channels.
+#
+# IF THIS SUBSET WILL NOT SOLVE, fall back to the official distribution, which is the only
+# configuration QIIME upstream tests:
+#   https://raw.githubusercontent.com/qiime2/distributions/dev/2024.5/amplicon/released/qiime2-amplicon-ubuntu-latest-conda.yml
+# Note that upstream republishes that path as dependencies are rebuilt: measured 2026-12-30, an
+# environment created from an earlier snapshot of it differed from the current one in 132 package
+# versions, with 10 packages absent and 3 extra, while every q2 plugin but `qiime2` core still
+# matched. "Install QIIME 2 2024.5" is therefore not by itself a reproducible instruction, which is
+# the other reason this file names its dependencies explicitly.
+#
+# Linux/x86-64. NOT YET VERIFIED: created and run end to end (see environments/README.md).
+name: qiime2
+channels:
+  - https://packages.qiime2.org/qiime2/2024.5/amplicon/released
+  - bioconda
+  - conda-forge
+dependencies:
+  # Framework, CLI, and the templates that render every .qzv the pipeline publishes.
+  - qiime2=2024.5.1
+  - q2cli=2024.5.0
+  - q2templates=2024.5.0
+
+  # The semantic types the pipeline passes between steps:
+  # SampleData[PairedEndSequencesWithQuality], FeatureTable[Frequency], FeatureData[Sequence],
+  # FeatureData[Taxonomy], SampleData[DADA2Stats].
+  - q2-types=2024.5.0
+  - q2-feature-table=2024.5.0
+  - q2-metadata=2024.5.0
+  - q2-taxa=2024.5.0
+
+  # The three steps that do the work.
+  - q2-demux=2024.5.0               # demux summarize -- the quality profiles truncation comes from
+  - q2-dada2=2024.5.0               # denoise-paired; brings r-base and bioconductor-dada2
+  - q2-feature-classifier=2024.5.0  # classify-sklearn
+
+  # `biom convert`, called directly by the export step rather than through a plugin, so it is named
+  # here and not left to arrive as somebody else's dependency.
+  - biom-format
+
+  # The launcher. Unpinned, like metagenomics.yml leaves it, because nothing here depends on a
+  # Nextflow version. It is pure JVM and touches none of QIIME's Python stack, so it cannot pull the
+  # pinned Python 3.9 set in a different direction; it does bring its own JDK.
+  - nextflow
+
+# Audited 2026-12-30 against every command amplicon_16s.nf actually invokes: `qiime` (q2cli) and
+# `biom` (biom-format) are the only external tools. Everything else in the process scripts is
+# coreutils (cp, mkdir, mv, echo, printf, head, touch) or Python standard library (os, re,
+# collections, sys), so nothing further is needed here.
