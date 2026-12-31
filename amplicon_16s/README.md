@@ -38,7 +38,7 @@ low-quality tails break the merge; too short and the mates stop overlapping. Get
 first:
 
 ```
--entry summarize_only            # import + demux summarize, nothing else
+--summarize_only=true            # import + demux summarize, nothing else
 ```
 
 then read `qiime/demux-summary.qzv` and pass the values with the reason recorded.

@@ -19,8 +19,9 @@
 #
 # Options:
 #   -s FILE   Pipeline script to run (default: main.nf in the submit directory).
-#   -e ENV    Conda environment (name or full path) containing the pipeline's tools.
-#             If it also contains nextflow, the head job uses that too. Optional.
+#   -e ENV    REQUIRED. Conda environment (name or full path) containing the pipeline's
+#             tools. If it also contains nextflow, the head job uses that too. Required
+#             so that every run records which environment produced its results.
 #   -t TOOLS  Space-separated list of executables to check for in the env, e.g.
 #             "fastp metaphlan multiqc". Only gives a warning. Optional.
 #   -q PART   Slurm partition for the pipeline tasks. Optional; defaults to the
@@ -76,8 +77,17 @@ if [[ ! -f "$PIPELINE" ]]; then
     exit 1
 fi
 
-# --- Conda environment (optional) -------------------------------------------
-if [[ -n "$CONDA_ENV_ARG" ]]; then
+# --- Conda environment (required) -------------------------------------------
+# Not optional. A run that falls back to whatever happens to be on PATH produces results that cannot
+# be attributed to a version afterwards, and the fallback is silent: the pipeline runs, publishes, and
+# only the numbers are wrong. Naming the env is the cheapest possible provenance.
+if [[ -z "$CONDA_ENV_ARG" ]]; then
+    echo "ERROR: no conda environment given. Pass -e NAME|PATH." >&2
+    echo "       Every run states the environment it ran in, so its results can be tied to one." >&2
+    echo "       e.g. -e \$(conda info --base)/envs/metagenomics   (16S: .../envs/qiime2)" >&2
+    exit 1
+fi
+if true; then
     if ! command -v conda >/dev/null 2>&1; then
         # Batch shells often don't load ~/.bashrc, so look in the usual install spots.
         for d in "$HOME/miniconda3" "$HOME/miniforge3" "$HOME/mambaforge" "$HOME/anaconda3" /opt/conda; do
@@ -140,7 +150,7 @@ NF_ARGS+=("$@")
 echo "=== $(date) | job ${SLURM_JOB_ID:-local} on $(hostname) ==="
 echo "Working dir : $PWD"
 echo "Pipeline    : $PIPELINE"
-echo "Conda env   : ${RESOLVED_ENV:-<none; tools must be on PATH or set in the .nf>}"
+echo "Conda env   : ${RESOLVED_ENV}"
 echo "Nextflow    : $(nextflow -v 2>&1 | tail -n1)"
 echo "Command     : nextflow ${NF_ARGS[*]}"
 echo "==========================================================="

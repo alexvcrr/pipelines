@@ -34,7 +34,7 @@
  *
  * Usage (see README.md for the launcher form):
  *   -- with --data_dir, --classifier, --trunc_len_f and --trunc_len_r
- *   -- quality profiles only, to choose the truncation lengths: add -entry summarize_only
+ *   -- quality profiles only, to choose the truncation lengths: add --summarize_only=true
  */
 nextflow.enable.dsl = 2
 
@@ -44,6 +44,11 @@ params.raw_data = "fastq"                  // subdirectory of data_dir holding t
 params.single_end = false                  // as in the other pipelines here
 params.pattern = ""                        // override the layout defaults below
 params.publish_mode = "copy"
+// Quality profiles only, then stop -- so truncation lengths can be chosen from evidence. A PARAM and
+// not a second named workflow reached with `-entry`: Nextflow's strict parser (25.10+) refuses that
+// outright ("The `-entry` option is not supported with the strict parser -- use a param to run a
+// named workflow from the entry workflow"), so an `-entry` workflow is dead code on 26.x.
+params.summarize_only = false
 
 // Default globs, per layout. The paired list is the same three namings modules/reads.nf accepts, so
 // a directory laid out for the other pipelines works here unchanged. Selecting with a PAIRED glob
@@ -78,7 +83,9 @@ params.confidence = 0.7                    // classify-sklearn default; below it
 params.read_orientation = "auto"
 
 def required(name, value, why) {
-    if (value == "" || value == -1) {
+    // null counts. params.conda_env defaults to null in the repo-root nextflow.config, not to "", so a
+    // check written only against ""/-1 silently passed for it -- an assertion that could not fail.
+    if (value == null || value == "" || value == -1) {
         error "--${name} is required and has no default. ${why}"
     }
 }
@@ -355,14 +362,25 @@ process export_tables {
 }
 
 workflow {
-    required("classifier", params.classifier,
-             "It must be trained on the same primer region as these reads; a mismatched classifier " +
-             "returns confident wrong labels instead of failing.")
-    required("trunc_len_f", params.trunc_len_f,
-             "Read it off demux-summary.qzv -- run with -entry summarize_only first if you do not have it.")
-    if (!params.single_end) {
-        required("trunc_len_r", params.trunc_len_r,
-                 "Read it off demux-summary.qzv -- run with -entry summarize_only first if you do not have it.")
+    // The env is never implicit: a pipeline that silently falls back to whatever is on PATH produces
+    // results nobody can attribute to a version. Stub runs execute no tool, so they are exempt.
+    if (!workflow.stubRun) {
+        required("conda_env", params.conda_env,
+                 "Every run states its environment, so results can be tied to one. " +
+                 "Pass --conda_env=/path/to/env, or -e to run_nextflow_slurm.sh.")
+    }
+
+    if (!params.summarize_only) {
+        required("classifier", params.classifier,
+                 "It must be trained on the same primer region as these reads, and under the same " +
+                 "QIIME 2 release -- classify-sklearn hard-fails on a scikit-learn version mismatch, " +
+                 "and a mismatched primer region returns confident wrong labels instead of failing.")
+        required("trunc_len_f", params.trunc_len_f,
+                 "Read it off demux-summary.qzv -- run with --summarize_only=true first if you do not have it.")
+        if (!params.single_end) {
+            required("trunc_len_r", params.trunc_len_r,
+                     "Read it off demux-summary.qzv -- run with --summarize_only=true first if you do not have it.")
+        }
     }
 
     // No checkIfExists here: with a LIST of patterns it demands that EVERY one match, so a
@@ -373,28 +391,17 @@ workflow {
                                  "matching ${read_patterns()}. For single-end reads pass " +
                                  "--single_end=true, or set --pattern explicitly." }
                 .collect()
-    classifier = Channel.fromPath(params.classifier, checkIfExists: true)
 
     manifest(reads)
     import_reads(manifest.out.manifest)
     summarize(import_reads.out.demux)
-    denoise(import_reads.out.demux)
-    classify(denoise.out.rep_seqs, classifier)
-    export_tables(denoise.out.table, classify.out.taxonomy, denoise.out.stats)
-}
 
-// Quality profiles only, so the truncation lengths can be chosen before committing to a denoising
-// run. Nothing downstream runs, and no classifier is needed.
-workflow summarize_only {
-    // No checkIfExists here: with a LIST of patterns it demands that EVERY one match, so a
-    // directory using just one of the three paired namings would fail. ifEmpty checks what actually
-    // matters -- that something was found -- and says where it looked.
-    reads = Channel.fromPath(read_patterns().collect { "${params.data_dir}/${params.raw_data}/${it}" })
-                .ifEmpty { error "No FASTQ files found in ${params.data_dir}/${params.raw_data} " +
-                                 "matching ${read_patterns()}. For single-end reads pass " +
-                                 "--single_end=true, or set --pattern explicitly." }
-                .collect()
-    manifest(reads)
-    import_reads(manifest.out.manifest)
-    summarize(import_reads.out.demux)
+    // Everything past the quality profiles. Skipped wholesale by --summarize_only, which is how the
+    // truncation lengths get chosen before anything is committed to a denoising run.
+    if (!params.summarize_only) {
+        classifier = Channel.fromPath(params.classifier, checkIfExists: true)
+        denoise(import_reads.out.demux)
+        classify(denoise.out.rep_seqs, classifier)
+        export_tables(denoise.out.table, classify.out.taxonomy, denoise.out.stats)
+    }
 }

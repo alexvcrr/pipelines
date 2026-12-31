@@ -59,13 +59,18 @@ else runs in the metagenomics env.
 
 ## qiime2.yml
 
-QIIME 2 for `amplicon_16s/amplicon_16s.nf`, release **2024.5** — the release the pipeline was written
-against, and the release the classifier must also match. A separate environment because QIIME 2 pins its
-own Python (3.9) and its own numpy/pandas/scikit-learn stack, which `metagenomics.yml` deliberately
+QIIME 2 for `amplicon_16s/amplicon_16s.nf`, release **2026.1** — the release the pipeline is tested
+against, and the release any classifier must be fitted under. A separate environment because QIIME 2 pins
+its own Python (3.10) and its own numpy/pandas/scikit-learn stack, which `metagenomics.yml` deliberately
 avoids — the same reason `meteor.yml` is separate.
 
     conda env create -n qiime2 -f environments/qiime2.yml
     --conda_env=/path/to/envs/qiime2
+
+Pinned to **2026.1**, which is the newest release that still has an `amplicon` distribution: from
+2026.4 the project reorganises into a slim core plus individually installed plugins and the files are
+renamed `rachis-*`, so there is no single solved amplicon environment to install. It is also
+documented, which 2024.5 no longer is -- see below.
 
 Unlike `meteor.yml`, this one **includes Nextflow**, so it is the only environment needed to run the 16S
 pipeline: the two pipeline families stay independent rather than sharing a launcher. The cost is a second
@@ -88,6 +93,20 @@ arrival. `conda` tells you it installed what it solved, not that the result can 
 These are exactly the actions `amplicon_16s.nf` invokes, so a green run of this is the environment
 agreeing to do the pipeline's work, not merely existing. `qiime info` is the load-bearing one: it builds
 the plugin manager, which is where a mis-solved dependency actually surfaces.
+
+**Use `conda run` (or activate the env) -- do not call `$ENV/bin/qiime` by path.** From 2026.1,
+`q2-composition` imports `rpy2` when the plugin manager loads, and `rpy2` locates R through `R_HOME`,
+which only an activated environment sets. Calling the binary directly on a machine with a system R
+installed gives:
+
+    rpy2.rinterface_lib.embedded.RRuntimeError: Error in dyn.load(file, DLLpath = DLLpath, ...) :
+      unable to load shared object '/usr/lib/R/library/methods/libs/methods.so':
+      /usr/lib/R/library/methods/libs/methods.so: undefined symbol: R_typeToChar
+
+which is the *system* R being loaded against the environment's libR. The environment is fine; the
+invocation is not. This bit us on 2026-12-31 and read as a broken build for a few minutes. Nextflow is
+unaffected -- `process.conda` activates the environment inside each task wrapper -- but a human poking at
+`bin/qiime` is not.
 
 ### Why this is upstream's file and not a short dependency list
 
@@ -116,23 +135,59 @@ rhdf5, DelayedArray), which is load-bearing and cannot be pruned. The release-se
 6% of disk.
 
 So this file is
-`https://data.qiime2.org/distro/amplicon/qiime2-amplicon-2024.5-py39-linux-conda.yml`
-verbatim, plus `nextflow`. All 726 dependencies are pinned exactly, `python=3.9.19` and `qiime2=2024.5.1`
-included. That URL is release-specific and stable, unlike the `ubuntu-latest` path, which upstream
-republishes as dependencies are rebuilt: measured 2026-12-30, an environment created from an earlier
-snapshot of `ubuntu-latest` differed from the then-current file in **132 package versions**. "Install QIIME
-2 2024.5" is only a reproducible instruction if you say which file.
+`https://raw.githubusercontent.com/qiime2/distributions/dev/2026.1/amplicon/released/qiime2-amplicon-ubuntu-latest-conda.yml`
+verbatim, plus `nextflow`. All 787 dependencies are pinned exactly, `python=3.10.14`, `qiime2=2026.1.0`
+and `rescript=2026.1.0` included. Note that upstream republishes an `ubuntu-latest` path as dependencies
+are rebuilt, so the file at that URL is not a fixed target over time: measured 2026-12-30 on the 2024.5
+equivalent, an environment built from an earlier snapshot differed from the then-current file in **132
+package versions**. "Install QIIME 2 2026.1" is only a reproducible instruction if you say which file —
+which is why the solved file is committed here rather than fetched at build time.
+
+### Documentation, and why a copy is kept
+
+QIIME withdraws a release's documentation when it ages out, and the URL scheme changed too. Checked
+2026-12-31:
+
+| URL | Status |
+|---|---|
+| `https://docs.qiime2.org/2024.5/` (old scheme) | 404 |
+| `https://docs.qiime2.org/en/2024.5/` | 404 |
+| `https://docs.qiime2.org/en/2025.4/` | 200 — oldest surviving |
+| `https://docs.qiime2.org/en/2026.1/` | 200 |
+
+That is the second reason this file is not pinned to 2024.5: the release was undocumented, so anyone
+rebuilding it had no reference for the tools inside. Docs for this release:
+<https://docs.qiime2.org/en/2026.1/>. `amplicon-docs.qiime2.org` 301-redirects to the same site.
+
+Because it has been withdrawn once already, a local mirror of the 2026.1 docs is kept outside this repo
+(it is ~23 MB, and belongs with reference data rather than source). In this lab it is at
+`/proj/gibbons/refs/qiime2-docs-2026.1/`, with a README recording what was retrieved and when. Mirror
+your own with:
+
+    wget --mirror --no-parent --page-requisites --convert-links --adjust-extension \
+         --wait=0.5 --random-wait --limit-rate=2m https://docs.qiime2.org/en/2026.1/
 
 ### What comes along unused
 
-The distribution ships 15 plugins the pipeline never calls — `q2-alignment`, `q2-composition`,
-`q2-cutadapt`, `q2-deblur`, `q2-diversity`, `q2-diversity-lib`, `q2-emperor`, `q2-fragment-insertion`,
-`q2-longitudinal`, `q2-mystery-stew`, `q2-phylogeny`, `q2-quality-control`, `q2-quality-filter`,
-`q2-sample-classifier`, `q2-vsearch` — and with them iqtree, raxml, fasttree, mafft, vsearch, SEPP and its
-JVM, the Emperor/Empress browser bundles, and the ANCOM-BC / mia / phyloseq / decontam Bioconductor stack.
-They are kept deliberately. They are also most of what you would reach for when extending the pipeline
-(a phylogeny for UniFrac, `q2-cutadapt` for untrimmed primers, `q2-quality-filter` before Deblur), so the
-unused set is better understood as headroom than as waste.
+2026.1 ships 27 plugins. `amplicon_16s.nf` calls seven -- `dada2`, `demux`, `feature-classifier`,
+`feature-table`, `metadata`, `taxa`, `types` -- plus the built-in `tools import`. The other twenty come
+along: `alignment`, `boots`, `composition`, `cutadapt`, `deblur`, `diversity`, `diversity-lib`,
+`emperor`, `fondue`, `fragment-insertion`, `kmerizer`, `longitudinal`, `phylogeny`, `quality-control`,
+`quality-filter`, `rescript`, `sample-classifier`, `stats`, `vizard`, `vsearch`, and with them iqtree,
+raxml, fasttree, mafft, vsearch, SEPP and its JVM, the Emperor/Empress browser bundles, and the
+ANCOM-BC / rpy2 / Bioconductor stack.
+
+They are kept deliberately, and one of them is not really unused: **`rescript` is how the classifier
+this pipeline needs gets built** (`get-gtdb-data`, `extract-reads` upstream of
+`fit-classifier-naive-bayes`, `evaluate-fit-classifier`). Keeping it means the environment that runs the
+pipeline is also the environment that can retrain its classifier -- which matters, because a classifier
+is only valid under the release it was fitted in. Most of the rest is what you reach for when extending
+the pipeline: a phylogeny for UniFrac, `cutadapt` for untrimmed primers, `quality-filter` before Deblur,
+`composition` for differential abundance.
+
+Note `rescript`'s `evaluate-fit-classifier` is present in 2026.1 but was moved out of core RESCRIPt in
+~2026.4 into a separate RESCRIPt-evaluate plugin, which is one more reason this file does not chase the
+newest release.
 
 ### Moving to another QIIME 2 release
 

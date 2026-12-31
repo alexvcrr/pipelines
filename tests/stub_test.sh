@@ -264,10 +264,45 @@ else
     echo "ok (not demanded)"
 fi
 
+# Quality-profiles-only mode. This was a second named workflow reached with `-entry` until Nextflow's
+# strict parser (25.10+) started refusing that option outright, which made the whole path dead code
+# while this suite stayed green -- nothing here had ever exercised it. It is a param now, and the
+# check is twofold: the summarize steps run, and the denoise/classify half does NOT, because the whole
+# point is to stop before committing to a denoising run. No classifier and no truncation lengths are
+# passed, since not needing them is the mode's reason to exist.
+printf '%-12s ' "16S summarize"
+d="$WORK/amplicon_16s"
+log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -stub-run --data_dir="$d" \
+        --summarize_only=true 2>&1)
+if grep -qE 'ERROR|Caused by' <<< "$log"; then
+    echo "FAIL"; grep -E 'ERROR ~|Caused by' -A3 <<< "$log" | sed 's/^/    /' | head -8; fail=1
+elif ! grep -q 'summarize' <<< "$log"; then
+    echo "FAIL (summarize did not run)"; fail=1
+elif grep -qE 'denoise|classify' <<< "$log"; then
+    echo "FAIL (ran past the quality profiles into denoise/classify)"; fail=1
+else
+    echo "ok (summary only)"
+fi
+
+# The environment is never implicit. A run that falls back to whatever is on PATH still runs and still
+# publishes; only the provenance is gone. Checked under -preview rather than -stub-run because a stub
+# run executes no tool and is deliberately exempt, so -stub-run cannot exercise this guard at all.
+printf '%-12s ' "16S no-env"
+log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -preview --data_dir="$d" \
+        --classifier="$WORK/fake_classifier.qza" --trunc_len_f=240 --trunc_len_r=200 2>&1)
+if grep -q 'conda_env is required and has no default' <<< "$log"; then
+    echo "ok (refused)"
+else
+    echo "FAIL (ran without --conda_env instead of refusing)"; fail=1
+fi
+
 # Same slurm-profile check the loop above applies to the other pipelines: undeclared params only
-# surface when the profile is resolved.
+# surface when the profile is resolved. Supplies --conda_env, as every real run does: -preview is not
+# a stub run, so the guard above applies here too.
 printf '%-12s ' "16S (slurm cfg)"
+d="$WORK/amplicon_16s_se"
 log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -preview -profile slurm \
+        --conda_env="$WORK/fake_env" \
         --data_dir="$d" --classifier="$WORK/fake_classifier.qza" --trunc_len_f=240 --trunc_len_r=200 2>&1)
 if grep -qE 'Unknown config attribute|ERROR' <<< "$log"; then
     echo "FAIL"; grep -E 'ERROR ~|Unknown config' <<< "$log" | sed 's/^/    /' | head -3; fail=1
