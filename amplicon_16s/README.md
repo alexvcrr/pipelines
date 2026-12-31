@@ -94,6 +94,23 @@ sbatch -p <queue> run_nextflow_slurm.sh -s amplicon_16s/amplicon_16s.nf \
        --trunc_len_f=240 --trunc_len_r=200 --max_jobs=8
 ```
 
+### Single-end reads
+
+Paired-end is the default. `--single_end=true` switches the manifest format
+(`SingleEndFastqManifestPhred33V2`), the import type (`SampleData[SequencesWithQuality]`) and
+`denoise-paired` to `denoise-single` — the same flag the other pipelines in this repo use. Add
+`--single_end=true --trunc_len_f=150` and drop `--trunc_len_r`.
+
+`--trunc_len_r` is not required in that mode and is ignored: there is no mate to overlap with, so
+`--trunc_len_f` can be chosen purely on read quality. The denoising stats also have no `merged`
+column, because nothing is merged — worth knowing if anything downstream parses that table.
+
+File discovery differs by layout. Paired mode looks for the three namings `modules/reads.nf` accepts
+(`*_R{1,2}_001.fastq.gz`, `*_{1,2}.fastq.gz`, `*_R{1,2}.fastq.gz`), so a directory holding both
+paired and unpaired files yields only the pairs. Single-end mode takes `*.fastq.gz`, which in such a
+directory would pick up the mates as separate samples — set `--pattern` to narrow it. Either way, a
+sample missing a mate stops a paired run rather than being dropped silently by QIIME's import.
+
 `-e` is the conda environment holding QIIME 2; this repo supplies it to every process through
 `process.conda` in the root `nextflow.config`, so no per-process `conda` directive is needed (same
 as the other pipelines here).

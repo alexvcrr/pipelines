@@ -234,6 +234,36 @@ for miss in classifier trunc_len_f trunc_len_r; do
     fi
 done
 
+# Single-end mode: a different manifest format, a different import type and denoise-single instead
+# of denoise-paired, so it is a genuinely separate wiring and not a flag the processes ignore. Its
+# fixture holds unpaired files, because pointing --single_end at a paired directory is a different
+# case from having single-end data.
+printf '%-12s ' "16S single"
+d="$WORK/amplicon_16s_se"; mkdir -p "$d/fastq"
+for s in A B; do printf '' | gzip > "$d/fastq/sample${s}.fastq.gz"; done
+log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -stub-run --data_dir="$d" \
+        --single_end=true --classifier="$WORK/fake_classifier.qza" --trunc_len_f=150 2>&1)
+if grep -qE 'ERROR|Caused by' <<< "$log"; then
+    echo "FAIL"; grep -E 'ERROR ~|Caused by' -A3 <<< "$log" | sed 's/^/    /' | head -8; fail=1
+elif ! grep -q 'classify' <<< "$log" || [[ ! -s "$d/16S/denoising_stats.tsv" ]]; then
+    echo "FAIL (classify did not run, or the read-retention table was not published)"; fail=1
+elif grep -q 'merged' "$d/16S/denoising_stats.tsv"; then
+    echo "FAIL (single-end stats carry a 'merged' column; nothing is merged)"; fail=1
+else
+    echo "ok"
+fi
+
+# --trunc_len_r must NOT be required in single-end mode: there is no mate to overlap with, so
+# demanding it would be a guard that blocks a legitimate run.
+printf '%-12s ' "16S se no-r"
+log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -stub-run --data_dir="$d" \
+        --single_end=true --classifier="$WORK/fake_classifier.qza" --trunc_len_f=150 2>&1)
+if grep -q 'trunc_len_r is required' <<< "$log"; then
+    echo "FAIL (demanded --trunc_len_r in single-end mode)"; fail=1
+else
+    echo "ok (not demanded)"
+fi
+
 # Same slurm-profile check the loop above applies to the other pipelines: undeclared params only
 # surface when the profile is resolved.
 printf '%-12s ' "16S (slurm cfg)"

@@ -2,7 +2,10 @@
 /*
  * 16S rRNA amplicon profiling: a Nextflow wrapper around QIIME 2.
  *
- * import -> demux summarize -> DADA2 denoise-paired -> classify-sklearn -> exported TSV tables.
+ * import -> demux summarize -> DADA2 denoise -> classify-sklearn -> exported TSV tables.
+ *
+ * Paired-end by default; --single_end=true switches the manifest format, the import type and
+ * denoise-paired to denoise-single, as in the other pipelines here.
  *
  * This is a wrapper, not a reimplementation: every step is a documented `qiime` action, so the
  * provenance recorded inside each .qza is QIIME's own and a reviewer can replay any step by hand.
@@ -21,6 +24,8 @@
  *                   long and low-quality tails break the merge; too short and the mates no longer
  *                   overlap. Take them from the quality profiles in demux-summary.qzv, which the
  *                   summarize step publishes BEFORE denoising, and record the reason.
+ *                   With --single_end=true only --trunc_len_f is used, and it is not required to
+ *                   leave any overlap -- there is no mate to merge with.
  *
  * Primers: if the submitter already removed them -- common in public deposits, and worth checking
  * rather than assuming by grepping the expected primer in the reads -- leave --trim_left_f/r at 0.
@@ -36,8 +41,20 @@ nextflow.enable.dsl = 2
 // ---- inputs -------------------------------------------------------------------------------------
 params.data_dir = "."
 params.raw_data = "fastq"                  // subdirectory of data_dir holding the FASTQ files
-params.pattern = "*_R{1,2}*.fastq.gz"
+params.single_end = false                  // as in the other pipelines here
+params.pattern = ""                        // override the layout defaults below
 params.publish_mode = "copy"
+
+// Default globs, per layout. The paired list is the same three namings modules/reads.nf accepts, so
+// a directory laid out for the other pipelines works here unchanged. Selecting with a PAIRED glob
+// rather than "*.fastq.gz" also means a directory holding both paired and unpaired files yields only
+// the pairs, instead of failing on the strays -- which is the real shape of some deposits.
+def read_patterns() {
+    if (params.pattern) return [params.pattern]
+    return params.single_end
+        ? ["*.fastq.gz"]
+        : ["*_R{1,2}_001.fastq.gz", "*_{1,2}.fastq.gz", "*_R{1,2}.fastq.gz"]
+}
 
 // ---- the two that decide whether the answer means anything ----------------------------------------
 params.classifier = ""                     // no default: region mismatch fails silently, not loudly
@@ -78,6 +95,37 @@ process manifest {
     path "manifest.tsv", emit: manifest
 
     script:
+    if (params.single_end)
+    """
+    #!/usr/bin/env python3
+    # QIIME's manifest format wants ABSOLUTE paths. Inside a Nextflow task the staged files are
+    # symlinks in the work directory, so realpath is what reaches the actual FASTQ.
+    import os, re, sys
+
+    samples = {}
+    for f in sorted(os.listdir(".")):
+        if not re.search(r"\\.f(ast)?q(\\.gz)?\$", f):
+            continue
+        s = re.sub(r"\\.f(ast)?q(\\.gz)?\$", "", f)
+        # A single-end run of a paired deposit would otherwise name the sample "X_1".
+        s = re.sub(r"_(R)?1\$", "", s)
+        if s in samples:
+            raise SystemExit(
+                "Two files both map to sample id '" + s + "': " + samples[s] + " and " +
+                os.path.realpath(f) + ". Refusing to guess which one is meant; narrow --pattern."
+            )
+        samples[s] = os.path.realpath(f)
+
+    if not samples:
+        raise SystemExit("No FASTQ files matched. Check --raw_data and --pattern.")
+
+    with open("manifest.tsv", "w") as out:
+        out.write("sample-id\\tabsolute-filepath\\n")
+        for s in sorted(samples):
+            out.write(s + "\\t" + samples[s] + "\\n")
+    print("wrote manifest for " + str(len(samples)) + " single-end samples")
+    """
+    else
     """
     #!/usr/bin/env python3
     # QIIME's manifest format wants ABSOLUTE paths. Inside a Nextflow task the staged files are
@@ -97,9 +145,9 @@ process manifest {
     incomplete = [s for s, v in pairs.items() if set(v) != {"1", "2"}]
     if incomplete:
         raise SystemExit(
-            "These samples do not have both mates: " + str(incomplete) + ". This pipeline is "
-            "paired-end only, and QIIME's import would drop a half-paired sample silently, so the "
-            "run stops here instead."
+            "These samples do not have both mates: " + str(incomplete) + ". QIIME's import would "
+            "drop a half-paired sample silently, so the run stops here instead. Pass "
+            "--single_end=true to treat these as single-end reads deliberately."
         )
     if not pairs:
         raise SystemExit("No FASTQ files matched. Check --raw_data and --pattern.")
@@ -112,6 +160,12 @@ process manifest {
     """
 
     stub:
+    if (params.single_end)
+    """
+    printf 'sample-id\\tabsolute-filepath\\n' > manifest.tsv
+    printf 'STUB1\\t/tmp/STUB1.fastq.gz\\n' >> manifest.tsv
+    """
+    else
     """
     printf 'sample-id\\tforward-absolute-filepath\\treverse-absolute-filepath\\n' > manifest.tsv
     printf 'STUB1\\t/tmp/STUB1_R1.fastq.gz\\t/tmp/STUB1_R2.fastq.gz\\n' >> manifest.tsv
@@ -130,11 +184,15 @@ process import_reads {
     path "demux.qza", emit: demux
 
     script:
+    def seq_type = params.single_end ? 'SampleData[SequencesWithQuality]'
+                                     : 'SampleData[PairedEndSequencesWithQuality]'
+    def seq_fmt  = params.single_end ? 'SingleEndFastqManifestPhred33V2'
+                                     : 'PairedEndFastqManifestPhred33V2'
     """
     qiime tools import \\
-        --type 'SampleData[PairedEndSequencesWithQuality]' \\
+        --type '${seq_type}' \\
         --input-path ${manifest} \\
-        --input-format PairedEndFastqManifestPhred33V2 \\
+        --input-format ${seq_fmt} \\
         --output-path demux.qza
     """
 
@@ -182,6 +240,25 @@ process denoise {
     path "denoising-stats.qza", emit: stats
 
     script:
+    if (params.single_end)
+    """
+    # denoise-single, not denoise-paired: the flags are singular too (--p-trunc-len, --p-max-ee),
+    # and there is no merge step, so "merged" never appears in the stats.
+    qiime dada2 denoise-single \\
+        --i-demultiplexed-seqs ${demux} \\
+        --p-trim-left ${params.trim_left_f} \\
+        --p-trunc-len ${params.trunc_len_f} \\
+        --p-max-ee ${params.max_ee_f} \\
+        --p-trunc-q ${params.trunc_q} \\
+        --p-chimera-method ${params.chimera_method} \\
+        --p-min-fold-parent-over-abundance ${params.min_fold_parent_over_abundance} \\
+        --p-n-threads ${task.cpus} \\
+        --o-table table.qza \\
+        --o-representative-sequences rep-seqs.qza \\
+        --o-denoising-stats denoising-stats.qza \\
+        --verbose
+    """
+    else
     """
     qiime dada2 denoise-paired \\
         --i-demultiplexed-seqs ${demux} \\
@@ -272,7 +349,8 @@ process export_tables {
     mkdir -p 16S
     printf '# Constructed from biom file\\n#OTU ID\\tSTUB1\\n' > 16S/feature_table.tsv
     printf 'Feature ID\\tTaxon\\tConfidence\\n' > 16S/taxonomy.tsv
-    printf 'sample-id\\tinput\\tfiltered\\tdenoised\\tmerged\\tnon-chimeric\\n' > 16S/denoising_stats.tsv
+    # denoise-single produces no "merged" column, because nothing is merged.
+    printf 'sample-id\\tinput\\tfiltered\\tdenoised\\t${params.single_end ? "" : "merged\\\\t"}non-chimeric\\n' > 16S/denoising_stats.tsv
     """
 }
 
@@ -282,11 +360,19 @@ workflow {
              "returns confident wrong labels instead of failing.")
     required("trunc_len_f", params.trunc_len_f,
              "Read it off demux-summary.qzv -- run with -entry summarize_only first if you do not have it.")
-    required("trunc_len_r", params.trunc_len_r,
-             "Read it off demux-summary.qzv -- run with -entry summarize_only first if you do not have it.")
+    if (!params.single_end) {
+        required("trunc_len_r", params.trunc_len_r,
+                 "Read it off demux-summary.qzv -- run with -entry summarize_only first if you do not have it.")
+    }
 
-    reads = Channel.fromPath("${params.data_dir}/${params.raw_data}/${params.pattern}",
-                             checkIfExists: true).collect()
+    // No checkIfExists here: with a LIST of patterns it demands that EVERY one match, so a
+    // directory using just one of the three paired namings would fail. ifEmpty checks what actually
+    // matters -- that something was found -- and says where it looked.
+    reads = Channel.fromPath(read_patterns().collect { "${params.data_dir}/${params.raw_data}/${it}" })
+                .ifEmpty { error "No FASTQ files found in ${params.data_dir}/${params.raw_data} " +
+                                 "matching ${read_patterns()}. For single-end reads pass " +
+                                 "--single_end=true, or set --pattern explicitly." }
+                .collect()
     classifier = Channel.fromPath(params.classifier, checkIfExists: true)
 
     manifest(reads)
@@ -300,8 +386,14 @@ workflow {
 // Quality profiles only, so the truncation lengths can be chosen before committing to a denoising
 // run. Nothing downstream runs, and no classifier is needed.
 workflow summarize_only {
-    reads = Channel.fromPath("${params.data_dir}/${params.raw_data}/${params.pattern}",
-                             checkIfExists: true).collect()
+    // No checkIfExists here: with a LIST of patterns it demands that EVERY one match, so a
+    // directory using just one of the three paired namings would fail. ifEmpty checks what actually
+    // matters -- that something was found -- and says where it looked.
+    reads = Channel.fromPath(read_patterns().collect { "${params.data_dir}/${params.raw_data}/${it}" })
+                .ifEmpty { error "No FASTQ files found in ${params.data_dir}/${params.raw_data} " +
+                                 "matching ${read_patterns()}. For single-end reads pass " +
+                                 "--single_end=true, or set --pattern explicitly." }
+                .collect()
     manifest(reads)
     import_reads(manifest.out.manifest)
     summarize(import_reads.out.demux)
