@@ -1,0 +1,121 @@
+# 16S rRNA amplicon profiling (QIIME 2 wrapper)
+
+A Nextflow wrapper around the standard QIIME 2 amplicon workflow, for paired-end Illumina 16S data.
+
+**Feasible data**
+
+- paired-end 16S amplicon reads, one pair of FASTQ files per sample
+- a classifier trained on the *same primer region* as the reads
+- enough depth to denoise; DADA2's retention table is published so you can check rather than assume
+
+## Steps
+
+1. **manifest** — pairs the FASTQ files by name and writes QIIME's absolute-path manifest. Stops if
+   any sample is missing a mate, because QIIME's import drops half-paired samples silently.
+2. **import** — `qiime tools import`, `PairedEndFastqManifestPhred33V2`.
+3. **summarize** — `qiime demux summarize`. Published *before* denoising: its per-base quality plots
+   are where the truncation lengths come from.
+4. **denoise** — `qiime dada2 denoise-paired` → feature table, representative sequences, and the
+   denoising stats.
+5. **classify** — `qiime feature-classifier classify-sklearn`.
+6. **export** — feature table, taxonomy and denoising stats as TSV, under `<data_dir>/16S/`.
+
+Every step is a documented `qiime` action rather than a reimplementation, so the provenance inside
+each `.qza` is QIIME's own and any step can be replayed by hand.
+
+## The two parameters that decide whether the result means anything
+
+Neither has a default. The run stops until both are given, on purpose.
+
+**`--classifier`** must be trained on the same primer region as the reads. A V4 515F–806R classifier
+applied to a V3–V4 library returns *confident wrong labels*, not an error — which is the worst
+failure mode available, because nothing in the output looks wrong. Check the region before choosing.
+`qiime feature-classifier extract-reads` + `fit-classifier-naive-bayes` builds a region-matched one
+from any reference if no existing artifact fits.
+
+**`--trunc_len_f` / `--trunc_len_r`** truncate every read and discard anything shorter. Too long and
+low-quality tails break the merge; too short and the mates stop overlapping. Get the quality profiles
+first:
+
+```
+-entry summarize_only            # import + demux summarize, nothing else
+```
+
+then read `qiime/demux-summary.qzv` and pass the values with the reason recorded.
+
+## Primers
+
+`--trim_left_f` / `--trim_left_r` default to **0**, meaning the reads arrive with primers already
+removed. Verify rather than assume — grep the expected primer in the raw reads:
+
+```
+zcat sample_R1.fastq.gz | head -4000 | awk 'NR%4==2' | grep -c 'GTG[CT]CAGC[AC]GCCGCGGTAA'
+```
+
+Public deposits are often pre-trimmed. Two traps follow from that:
+
+- trimming a fixed number of 5′ bases off already-trimmed reads **removes biological sequence**;
+- a `cutadapt` step with `--discard-untrimmed` would discard **every read**, since there is no
+  primer to find. If your SOP mandates that step, it has to be skipped here deliberately, with the
+  reason recorded.
+
+## Parameters
+
+| param | default | why |
+|---|---|---|
+| `--data_dir` | `.` | root for inputs and published outputs |
+| `--raw_data` | `fastq` | subdirectory holding the FASTQ files |
+| `--pattern` | `*_R{1,2}*.fastq.gz` | glob for read pairs |
+| `--classifier` | *(none)* | region-matched classifier; required |
+| `--trunc_len_f` / `--trunc_len_r` | *(none)* | from `demux-summary.qzv`; required |
+| `--trim_left_f` / `--trim_left_r` | `0` | 0 = primers already removed |
+| `--max_ee_f` / `--max_ee_r` | `2.0` | DADA2 default; raising it admits worse reads |
+| `--trunc_q` | `2` | truncate at first base with quality ≤ this |
+| `--chimera_method` | `consensus` | DADA2 default |
+| `--confidence` | `0.7` | `classify-sklearn` default; below it the label stays at a higher rank |
+| `--read_orientation` | `auto` | let the classifier detect orientation |
+| `--publish_mode` | `copy` | as elsewhere in this repo |
+
+## Running
+
+Local:
+
+```
+-- amplicon_16s/amplicon_16s.nf --data_dir=/path/to/data \
+     --classifier=/path/to/classifier.qza --trunc_len_f=240 --trunc_len_r=200
+```
+
+On Slurm, via the repo launcher:
+
+```
+sbatch -p <queue> run_nextflow_slurm.sh -s amplicon_16s/amplicon_16s.nf \
+    -e /path/to/qiime2-amplicon -q <queue> \
+    -- --data_dir=/path/to/data --classifier=/path/to/classifier.qza \
+       --trunc_len_f=240 --trunc_len_r=200 --max_jobs=8
+```
+
+`-e` is the conda environment holding QIIME 2; this repo supplies it to every process through
+`process.conda` in the root `nextflow.config`, so no per-process `conda` directive is needed (same
+as the other pipelines here). A QIIME 2 *amplicon distribution* environment provides everything
+used: `qiime tools`, `qiime demux`, `qiime dada2`, `qiime feature-classifier`, and `biom`.
+
+## Outputs
+
+```
+<data_dir>/qiime/manifest.tsv            paths QIIME imported, for the record
+<data_dir>/qiime/demux.qza               imported reads
+<data_dir>/qiime/demux-summary.qzv       quality profiles -> truncation lengths
+<data_dir>/qiime/table.qza               feature table
+<data_dir>/qiime/rep-seqs.qza            representative sequences
+<data_dir>/qiime/denoising-stats.qza     DADA2 retention
+<data_dir>/qiime/taxonomy.qza            classification
+<data_dir>/16S/feature_table.tsv         exported table
+<data_dir>/16S/taxonomy.tsv              exported taxonomy
+<data_dir>/16S/denoising_stats.tsv       exported retention -- report these numbers
+```
+
+## Reporting
+
+Report read retention per step from `denoising_stats.tsv` alongside any result, not just the final
+table: a feature table says nothing about how much of the data survived to produce it. The pipeline
+also echoes the retention header into the run log for the same reason.

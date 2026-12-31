@@ -200,6 +200,51 @@ for p in "${PIPELINES[@]}"; do
     fi
 done
 
+# ---- amplicon_16s ---------------------------------------------------------------------------------
+# Tested on its own rather than in the main loop: it has no preprocessing or host-depletion step, so
+# that loop's "host_deplete did not run" assertion does not apply, and it needs a classifier and
+# truncation lengths the loop's placeholder arguments do not supply.
+echo
+printf '%-12s ' "amplicon_16s"
+d="$WORK/amplicon_16s"; mkdir -p "$d"; cp -r "$WORK/fastq" "$d/fastq"
+: > "$WORK/fake_classifier.qza"
+log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -stub-run --data_dir="$d" \
+        --classifier="$WORK/fake_classifier.qza" --trunc_len_f=240 --trunc_len_r=200 2>&1)
+if grep -qE 'ERROR|Caused by' <<< "$log"; then
+    echo "FAIL"; grep -E 'ERROR ~|Caused by' -A3 <<< "$log" | sed 's/^/    /' | head -8; fail=1
+elif ! grep -q 'classify' <<< "$log" || [[ ! -s "$d/16S/denoising_stats.tsv" ]]; then
+    echo "FAIL (classify did not run, or the read-retention table was not published)"; fail=1
+else
+    echo "ok"
+fi
+
+# The three no-default parameters must STOP the run rather than be skipped: a region-mismatched
+# classifier returns confident wrong labels instead of an error, so "forgot to pass one" has to be a
+# hard failure. Without these checks the guards in the workflow block are never exercised at all.
+for miss in classifier trunc_len_f trunc_len_r; do
+    printf '%-12s ' "16S no-$miss"
+    all=(--data_dir="$d" --classifier="$WORK/fake_classifier.qza" --trunc_len_f=240 --trunc_len_r=200)
+    keep=()
+    for a in "${all[@]}"; do [[ $a == --$miss=* ]] || keep+=("$a"); done
+    log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -stub-run "${keep[@]}" 2>&1)
+    if grep -q 'is required and has no default' <<< "$log"; then
+        echo "ok (refused)"
+    else
+        echo "FAIL (ran without --$miss instead of refusing)"; fail=1
+    fi
+done
+
+# Same slurm-profile check the loop above applies to the other pipelines: undeclared params only
+# surface when the profile is resolved.
+printf '%-12s ' "16S (slurm cfg)"
+log=$(cd "$d" && nextflow run "$REPO/amplicon_16s/amplicon_16s.nf" -preview -profile slurm \
+        --data_dir="$d" --classifier="$WORK/fake_classifier.qza" --trunc_len_f=240 --trunc_len_r=200 2>&1)
+if grep -qE 'Unknown config attribute|ERROR' <<< "$log"; then
+    echo "FAIL"; grep -E 'ERROR ~|Unknown config' <<< "$log" | sed 's/^/    /' | head -3; fail=1
+else
+    echo "ok"
+fi
+
 echo
 [[ $fail -eq 0 ]] && echo "stub test: all pipelines ok" || echo "stub test: FAILURES above"
 exit $fail
