@@ -1,6 +1,8 @@
 work/
+work*/
 .nextflow/
 .nextflow.log*
+.nextflow.bak*
 results/
 *.pyc
 __pycache__/
