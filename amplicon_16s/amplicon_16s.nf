@@ -245,6 +245,11 @@ process denoise {
     path "table.qza", emit: table
     path "rep-seqs.qza", emit: rep_seqs
     path "denoising-stats.qza", emit: stats
+    // QIIME 2 2026.1 added base-transition-stats and made it MANDATORY on both denoise-single and
+    // denoise-paired: omitting it fails with "Missing option '--o-base-transition-stats'". It did
+    // not exist in 2024.5. A stub run cannot catch this -- stubs touch files and never invoke qiime
+    // -- so it only appeared on the first real run (job 19533, process denoise).
+    path "base-transition-stats.qza", emit: base_transition_stats
 
     script:
     if (params.single_end)
@@ -263,6 +268,7 @@ process denoise {
         --o-table table.qza \\
         --o-representative-sequences rep-seqs.qza \\
         --o-denoising-stats denoising-stats.qza \\
+        --o-base-transition-stats base-transition-stats.qza \\
         --verbose
     """
     else
@@ -282,18 +288,22 @@ process denoise {
         --o-table table.qza \\
         --o-representative-sequences rep-seqs.qza \\
         --o-denoising-stats denoising-stats.qza \\
+        --o-base-transition-stats base-transition-stats.qza \\
         --verbose
     """
 
     stub:
     """
-    touch table.qza rep-seqs.qza denoising-stats.qza
+    touch table.qza rep-seqs.qza denoising-stats.qza base-transition-stats.qza
     """
 }
 
 process classify {
     tag "classify"
-    label 'process_high'
+    // NOT process_high: classify-sklearn holds one copy of the classifier per job, so more
+    // cpus multiplies memory and buys nothing. See withLabel: process_classify for the
+    // measured cpus/memory table that decided this.
+    label 'process_classify'
     publishDir "${params.data_dir}/qiime", mode: params.publish_mode
 
     input:
@@ -368,6 +378,24 @@ workflow {
         required("conda_env", params.conda_env,
                  "Every run states its environment, so results can be tied to one. " +
                  "Pass --conda_env=/path/to/env, or -e to run_nextflow_slurm.sh.")
+
+        // It must be a PATH to an existing env, not a name. Nextflow's `conda` directive treats a
+        // bare name as a package SPEC and tries to BUILD an env from it, which is both wrong and
+        // slow: `--conda_env qiime2` got as far as
+        //     conda create --yes --quiet --prefix work/conda/env-6244994c...  -> conda: not found
+        // i.e. it was about to solve a brand-new environment rather than use the tested one. The
+        // name-vs-path distinction is invisible until that moment, so assert it here.
+        def envPath = file(params.conda_env as String)
+        if (!envPath.exists() || !envPath.isDirectory()) {
+            error "--conda_env must be the PATH to an existing conda environment, not a name: " +
+                  "'${params.conda_env}' is not a directory. Nextflow would treat a bare name as a " +
+                  "package spec and build a new env from it. Use e.g. " +
+                  "--conda_env=\$(conda info --base)/envs/qiime2 (find it with `conda env list`)."
+        }
+        if (!file("${envPath}/bin").exists()) {
+            error "--conda_env='${params.conda_env}' is a directory but has no bin/: it does not " +
+                  "look like a conda environment prefix."
+        }
     }
 
     if (!params.summarize_only) {
