@@ -160,9 +160,8 @@ rebuilding it had no reference for the tools inside. Docs for this release:
 <https://docs.qiime2.org/en/2026.1/>. `amplicon-docs.qiime2.org` 301-redirects to the same site.
 
 Because it has been withdrawn once already, a local mirror of the 2026.1 docs is kept outside this repo
-(it is ~23 MB, and belongs with reference data rather than source). In this lab it is at
-`/proj/gibbons/refs/qiime2-docs-2026.1/`, with a README recording what was retrieved and when. Mirror
-your own with:
+(it is ~23 MB, and belongs with reference data rather than source) — keep it wherever you keep
+reference data, alongside a README recording what was retrieved and when. Mirror your own with:
 
     wget --mirror --no-parent --page-requisites --convert-links --adjust-extension \
          --wait=0.5 --random-wait --limit-rate=2m https://docs.qiime2.org/en/2026.1/
